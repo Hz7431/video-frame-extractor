@@ -90,5 +90,6 @@ def list_frames(task_id):
         'count': result['frames']['count'],
         'files': result['frames']['files'],
         'timestamps': result['frames']['timestamps'],
+        'source_frames': result['frames'].get('source_frames', []),
         'video_info': result['video_info'],
     })

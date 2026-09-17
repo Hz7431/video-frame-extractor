@@ -2,8 +2,8 @@ import pytest
 from app.config import Settings
 from app.utils.validation import (
     validate_task_id, validate_frame_filename, clamp_frame_count,
-    safe_source_filename, safe_video_stem, frame_timestamp_label,
-    build_frame_filename,
+    safe_source_filename, safe_video_stem, build_frame_filename,
+    number_width,
 )
 
 GOOD = '12345678-1234-1234-1234-1234567890ab'
@@ -25,6 +25,9 @@ def test_task_id_rejects(bad):
     'frame_0001.jpg', 'frame_4999.jpg', 'thumb.jpg',
     '比色皿实验_01m23s_007.jpg', 'dish-01_00m00s_001.jpg',
     'sample.A_b_59m59s_500.jpg', '长视频_01h02m03s_012.jpg',
+    '比色皿实验_083s2490帧_第007张.jpg',
+    '实验视频_00s0000帧_第001张.jpg',
+    '长视频_3723s111690帧_第500张.jpg',
 ])
 def test_frame_name_accepts(name):
     assert validate_frame_filename(name) == name
@@ -34,7 +37,10 @@ def test_frame_name_accepts(name):
                                  'frame_0001.jpg\x00', 'FRAME_0001.JPG',
                                  'a_1m23s_001.jpg', 'a_01m23s_1.jpg',
                                  'a/../b_01m23s_001.jpg',
-                                 'a_01:23_001.jpg', 'x.exe'])
+                                 'a_01:23_001.jpg', 'x.exe',
+                                 '比色皿实验_83s2490_第007张.jpg',
+                                 '比色皿实验_83帧2490s_第007张.jpg',
+                                 '比色皿实验_83s2490帧_第7张.jpg'])
 def test_frame_name_rejects(bad):
     with pytest.raises(ValueError):
         validate_frame_filename(bad)
@@ -68,18 +74,36 @@ def test_safe_video_stem(raw, expected):
     assert safe_video_stem(raw) == expected
 
 
-@pytest.mark.parametrize('seconds,label', [
-    (0, '00m00s'),
-    (83.4, '01m23s'),
-    (3723, '01h02m03s'),
+@pytest.mark.parametrize('max_value,minimum,width', [
+    (0, 2, 2), (4, 2, 2), (83, 2, 2), (120, 2, 3), (3723, 2, 4),
+    (120, 4, 4), (3600, 4, 4),
 ])
-def test_frame_timestamp_label(seconds, label):
-    assert frame_timestamp_label(seconds) == label
+def test_number_width(max_value, minimum, width):
+    assert number_width(max_value, minimum=minimum) == width
 
 
 def test_build_frame_filename_roundtrip():
-    name = build_frame_filename('比色皿实验.mp4', 7, 83.456)
-    assert name == '比色皿实验_01m23s_007.jpg'
+    name = build_frame_filename('比色皿实验.mp4', 7, 83.456, 2490,
+                                seconds_width=3, frame_width=4)
+    assert name == '比色皿实验_083s2490帧_第007张.jpg'
     assert validate_frame_filename(name) == name
-    # Same second still yields unique names thanks to the sequence.
-    assert build_frame_filename('v', 1, 10.0) != build_frame_filename('v', 2, 10.9)
+    # Same second still yields unique names thanks to the source frame.
+    a = build_frame_filename('v', 1, 10.0, 300)
+    b = build_frame_filename('v', 2, 10.9, 315)
+    assert a != b
+
+
+def test_frame_filename_lexical_order_is_time_order():
+    # Simulate a 200 s / 6000-frame export; lexical sort must match
+    # chronological order across digit-width boundaries.
+    import random
+    picks = [(0, 0), (9, 270), (10, 300), (99, 2970), (100, 3000),
+             (199, 5970)]
+    names = [
+        build_frame_filename('v', i + 1, sec, fidx,
+                             seconds_width=3, frame_width=4)
+        for i, (sec, fidx) in enumerate(picks)
+    ]
+    shuffled = names[:]
+    random.shuffle(shuffled)
+    assert sorted(shuffled) == names

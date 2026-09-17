@@ -14,10 +14,13 @@ from ..config import Settings
 TASK_ID_RE = re.compile(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 )
-# thumb.jpg, legacy frame_0001.jpg, and the new
-# '<video-stem>_<MMmSSs>_<NNN>.jpg' naming (stem may contain CJK chars).
+# thumb.jpg, legacy frame_0001.jpg, the previous
+# '<stem>_<MMmSSs>_<NNN>.jpg' naming, and the current
+# '<stem>_<S>s<F>帧_第<NNN>张.jpg' naming (stems may contain CJK chars).
 FRAME_FILE_RE = re.compile(
-    r'^(?:thumb|frame_\d{4}|[\w.\-]+_(?:\d{2}h)?\d{2}m\d{2}s_\d{3})\.jpg$',
+    r'^(?:thumb|frame_\d{4}'
+    r'|[\w.\-]+_(?:\d{2}h)?\d{2}m\d{2}s_\d{3}'
+    r'|[\w.\-]+_\d+s\d+帧_第\d{3}张)\.jpg$',
     re.UNICODE,
 )
 
@@ -92,23 +95,27 @@ def safe_video_stem(original: str, fallback: str = 'video') -> str:
     return stem[:60] or fallback
 
 
-def frame_timestamp_label(seconds: float) -> str:
-    """Format a frame position inside the video as a filesystem-safe
-    label: 'MMmSSs', prefixed with 'HHh' for videos longer than an hour
-    (colons are illegal in Windows filenames).
+def number_width(max_value: int, minimum: int = 2) -> int:
+    """Zero-pad width for a numeric field so that lexical filename
+    sorting matches numeric/time order within one export batch.
     """
-    total = max(0, int(float(seconds)))
-    hours, remainder = divmod(total, 3600)
-    minutes, secs = divmod(remainder, 60)
-    if hours:
-        return f'{hours:02d}h{minutes:02d}m{secs:02d}s'
-    return f'{minutes:02d}m{secs:02d}s'
+    return max(minimum, len(str(max(1, int(max_value)))))
 
 
-def build_frame_filename(stem: str, seq: int, timestamp: float) -> str:
-    """Compose an exported frame name: '<video-stem>_<timestamp>_<seq>.jpg'
+def build_frame_filename(stem: str, seq: int, timestamp: float,
+                         source_frame: int, seconds_width: int = 2,
+                         frame_width: int = 4) -> str:
+    """Compose an exported frame name.
 
-    e.g. '比色皿实验_01m23s_007.jpg'. The sequence number is 1-based and
-    zero-padded to three digits.
+    Format: '<video-stem>_<seconds>s<source-frame>帧_第<seq>张.jpg',
+    e.g. '比色皿实验_083s2490帧_第007张.jpg' (83rd second, original video
+    frame 2490, the 7th extracted image). Seconds and source-frame
+    numbers are zero-padded to a width derived from the video duration /
+    total frame count, so lexical filename order equals chronological
+    order (time-series training friendly); the 第N张 sequence is 1-based
+    and three digits.
     """
-    return f'{safe_video_stem(stem)}_{frame_timestamp_label(timestamp)}_{seq:03d}.jpg'
+    secs = max(0, int(float(timestamp)))
+    return (f'{safe_video_stem(stem)}'
+            f'_{secs:0{seconds_width}d}s{int(source_frame):0{frame_width}d}帧'
+            f'_第{int(seq):03d}张.jpg')

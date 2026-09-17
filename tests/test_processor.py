@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import time
 import zipfile
@@ -50,10 +51,20 @@ def test_success_pipeline(tmp_path, settings):
     assert 'thumb.jpg' in files
     jpgs = [f for f in files if f != 'thumb.jpg']
     assert len(jpgs) == 10
-    # New naming: '<video-stem>_<MMmSSs>_<NNN>.jpg'
-    assert jpgs[0].startswith('实验视频_')
-    assert jpgs[0].endswith('_001.jpg')
-    assert all(f.endswith('.jpg') for f in jpgs)
+    # Naming: '<stem>_<SS>s<FFFF>帧_第<NNN>张.jpg' (4 s video / 120 frames)
+    name_re = re.compile(r'^实验视频_\d{2}s\d{4}帧_第\d{3}张\.jpg$')
+    assert all(name_re.match(f) for f in jpgs), jpgs
+    assert jpgs[0].endswith('第001张.jpg'), jpgs[0]
+    frames = result['frames']
+    # Export order is chronological: source frames strictly increasing,
+    # timestamps non-decreasing, 第N张 assigned in that order.
+    assert frames['source_frames'] == sorted(frames['source_frames'])
+    assert all(b > a for a, b in zip(frames['source_frames'],
+                                     frames['source_frames'][1:]))
+    assert all(b >= a for a, b in zip(frames['timestamps'],
+                                      frames['timestamps'][1:]))
+    # Lexical filename order must equal chronological order.
+    assert frames['files'] == jpgs
     archive = os.path.join(settings.archive_folder,
                            result['archive']['filename'])
     assert os.path.exists(archive)
@@ -61,10 +72,11 @@ def test_success_pipeline(tmp_path, settings):
         names = zf.namelist()
         assert 'metadata.json' in names
         zipped = [n for n in names if n.endswith('.jpg')]
-        assert zipped == jpgs
+        assert zipped == frames['files']
         meta = json.loads(zf.read('metadata.json'))
         assert meta['frames_extracted'] == 10
-        assert meta['frame_files'] == result['frames']['files']
+        assert meta['frame_files'] == frames['files']
+        assert meta['frame_source_frames'] == frames['source_frames']
         assert meta['selection_mode'] in ('stable', 'sweep', 'mixed', 'uniform')
     # upload temp dir removed after success
     assert not os.path.exists(os.path.join(settings.upload_folder, tid))

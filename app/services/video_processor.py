@@ -24,7 +24,9 @@ from ..utils.exceptions import (
     VideoCorruptError, FrameExtractionError, InsufficientFramesError,
 )
 from ..utils.transaction import FileTransaction
-from ..utils.validation import build_frame_filename, safe_video_stem
+from ..utils.validation import (
+    build_frame_filename, number_width, safe_video_stem,
+)
 from .task_manager import TaskManager, TaskStatus
 from .frame_selector import SmartFrameSelector
 
@@ -181,6 +183,10 @@ class VideoProcessor:
             # Prefix for exported frame names: the ORIGINAL uploaded
             # filename (may contain CJK), not the sanitised stored name.
             video_stem = safe_video_stem(tm.get_task(task_id)['video_filename'])
+            # Zero-pad widths derived from this video so that filename
+            # lexical order == chronological order (time-series friendly).
+            sec_width = number_width(duration, minimum=2)
+            frame_width = number_width(total, minimum=4)
             tm.update_progress(task_id, 8, '分析视频画面...', TaskStatus.ANALYZING,
                                total_frames_in_video=total, force=True)
 
@@ -220,7 +226,9 @@ class VideoProcessor:
             # ---- Selection (pure in-memory)
             tm.update_progress(task_id, 60, '智能筛选最佳帧...', force=True)
             selection = self.selector.select(candidates, target_count, smart=smart)
-            chosen = selection.frames
+            # Extract and number strictly in chronological order so that
+            # 第N张 follows time order (time-series training friendly).
+            chosen = sorted(selection.frames, key=lambda f: f.frame_idx)
 
             # ---- Pass 2: extract chosen frames with grab/retrieve, early stop
             self._check_cancel(task_id)
@@ -233,6 +241,7 @@ class VideoProcessor:
             idx = 0
             saved = []  # type: List[str]
             timestamps = []
+            source_frames = []
             while idx <= last_target:
                 self._check_cancel(task_id)
                 if not cap.grab():
@@ -243,7 +252,9 @@ class VideoProcessor:
                         raise FrameExtractionError(f'第 {idx} 帧解码失败')
                     frame = self._apply_orientation(frame, orientation)
                     name = build_frame_filename(
-                        video_stem, len(saved) + 1, by_idx[idx].timestamp)
+                        video_stem, len(saved) + 1,
+                        by_idx[idx].timestamp, idx,
+                        seconds_width=sec_width, frame_width=frame_width)
                     path = os.path.join(frame_dir, name)
                     if not self._write_jpeg(path, frame, s.frame_quality) \
                             or not os.path.exists(path) \
@@ -251,6 +262,7 @@ class VideoProcessor:
                         raise FrameExtractionError(f'图片写入失败: {name}')
                     saved.append(name)
                     timestamps.append(round(by_idx[idx].timestamp, 3))
+                    source_frames.append(idx)
                     progress = 70 + 22 * len(saved) / len(chosen)
                     tm.update_progress(task_id, progress,
                                        f'导出图片 {len(saved)}/{len(chosen)}...',
@@ -292,7 +304,8 @@ class VideoProcessor:
                 'warnings': selection.warnings,
                 'frame_timestamps': timestamps,
                 'frame_files': saved,
-                'filename_pattern': '<视频名前缀>_<视频时间戳MMmSSs>_<序号NNN>.jpg',
+                'frame_source_frames': source_frames,
+                'filename_pattern': '<视频名前缀>_<秒数>s<源视频帧号>帧_第<序号>张.jpg',
             }
             with zipfile.ZipFile(tmp_archive, 'w', zipfile.ZIP_DEFLATED) as zf:
                 for name in saved:
@@ -318,6 +331,7 @@ class VideoProcessor:
                     'count': len(saved),
                     'files': saved,
                     'timestamps': timestamps,
+                    'source_frames': source_frames,
                     'directory': task_id,
                 },
                 'archive': {

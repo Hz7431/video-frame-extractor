@@ -12,6 +12,7 @@ document.addEventListener('DOMContentLoaded', () => {
         settingsPanel: $('settings-panel'), selectedFilename: $('selected-filename'),
         selectedFilesize: $('selected-filesize'),
         frameCountSlider: $('frame-count-slider'), frameCountInput: $('frame-count-input'),
+        frameEstimate: $('frame-estimate'),
         smartSelection: $('smart-selection'), startBtn: $('start-processing-btn'),
         cancelBtn: $('cancel-processing-btn'),
         uploadSection: $('upload-section'), processingSection: $('processing-section'),
@@ -43,8 +44,11 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     els.frameCountInput.addEventListener('input', () => {
         let v = parseInt(els.frameCountInput.value) || 20;
-        v = Math.max(1, Math.min(500, v));
-        els.frameCountSlider.value = Math.min(100, v);
+        v = Math.max(1, Math.min(
+            parseInt(els.frameCountInput.max, 10) || HARD_MAX_FRAMES, v));
+        els.frameCountInput.value = v;
+        els.frameCountSlider.value = Math.min(
+            parseInt(els.frameCountSlider.max, 10) || 100, v);
     });
 
     // ---- file picking / drag-drop ----
@@ -93,6 +97,47 @@ document.addEventListener('DOMContentLoaded', () => {
         els.uploadEmpty.classList.add('hidden');
         els.fileSelected.classList.remove('hidden');
         els.settingsPanel.classList.remove('hidden');
+        // Estimate the maximum useful frame count from the video duration.
+        probeVideoDuration(file).then(applyFrameEstimate);
+    }
+
+    // ---- duration-based frame count estimate (browser-side metadata) ----
+    const HARD_MAX_FRAMES = 500;   // mirrors Settings.max_frames
+    const MAX_FRAMES_PER_SECOND = 1; // adjacent frames within a second are near-duplicates
+
+    function probeVideoDuration(file) {
+        return new Promise((resolve) => {
+            const url = URL.createObjectURL(file);
+            const video = document.createElement('video');
+            video.preload = 'metadata';
+            const done = (value) => { URL.revokeObjectURL(url); resolve(value); };
+            video.onloadedmetadata = () => done(video.duration);
+            video.onerror = () => done(NaN);
+            video.src = url;
+        });
+    }
+
+    function applyFrameEstimate(duration) {
+        const span = els.frameEstimate.querySelector('span');
+        if (!Number.isFinite(duration) || duration <= 0) {
+            els.frameEstimate.classList.add('hidden');
+            els.frameCountSlider.min = 5;
+            els.frameCountSlider.max = 100;
+            els.frameCountInput.max = HARD_MAX_FRAMES;
+            return;
+        }
+        const est = Math.max(1, Math.min(
+            HARD_MAX_FRAMES, Math.floor(duration * MAX_FRAMES_PER_SECOND)));
+        els.frameCountSlider.min = 1;
+        els.frameCountSlider.max = est;
+        els.frameCountInput.max = est;
+        // Clamp the current choice if it exceeds what the duration allows.
+        if (parseInt(els.frameCountInput.value, 10) > est) {
+            els.frameCountInput.value = est;
+            els.frameCountSlider.value = est;
+        }
+        span.textContent = `视频时长约 ${formatDuration(duration)}，按每秒最多 1 张估算，最多可生成 ${est} 张`;
+        els.frameEstimate.classList.remove('hidden');
     }
 
     // ---- upload via XHR (real progress) ----
@@ -104,7 +149,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const form = new FormData();
         form.append('video', selectedFile);
-        form.append('frame_count', els.frameCountInput.value);
+        const maxAllowed = parseInt(els.frameCountInput.max, 10) || HARD_MAX_FRAMES;
+        const frameCount = Math.max(1, Math.min(
+            maxAllowed, parseInt(els.frameCountInput.value, 10) || 20));
+        els.frameCountInput.value = frameCount;
+        form.append('frame_count', frameCount);
         form.append('smart_selection', els.smartSelection.checked ? 'true' : 'false');
 
         xhr = new XMLHttpRequest();
@@ -248,6 +297,12 @@ document.addEventListener('DOMContentLoaded', () => {
         els.fileSelected.classList.add('hidden');
         els.uploadEmpty.classList.remove('hidden');
         els.settingsPanel.classList.add('hidden');
+        els.frameEstimate.classList.add('hidden');
+        els.frameCountSlider.min = 5;
+        els.frameCountSlider.max = 100;
+        els.frameCountInput.max = HARD_MAX_FRAMES;
+        els.frameCountSlider.value = 20;
+        els.frameCountInput.value = 20;
         showSection('upload');
     }
 
