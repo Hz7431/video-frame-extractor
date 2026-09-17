@@ -3,10 +3,25 @@ import json
 import time
 import zipfile
 
+import cv2
+import numpy as np
+
 from conftest import make_video
 from app.services.task_manager import TaskManager, TaskStatus
 from app.services.video_processor import VideoProcessor
 from app.utils.validation import validate_task_id
+
+
+def test_write_jpeg_unicode_path(tmp_path):
+    """cv2.imwrite fails on non-ASCII (e.g. CJK) paths on Windows."""
+    d = tmp_path / '中文目录'
+    d.mkdir()
+    img = np.full((20, 30, 3), 120, np.uint8)
+    p = str(d / 'frame_0001.jpg')
+    assert VideoProcessor._write_jpeg(p, img, 90)
+    assert os.path.getsize(p) > 0
+    back = VideoProcessor._read_jpeg(p)
+    assert back is not None and back.shape[0] == 20
 
 
 def start_task(settings, video_path, n=10, smart=True):

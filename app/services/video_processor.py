@@ -104,6 +104,27 @@ class VideoProcessor:
             return cv2.rotate(frame, _ROTATIONS[orientation])
         return frame
 
+    @staticmethod
+    def _write_jpeg(path, bgr, quality):
+        """Encode + write a JPEG via Python open().
+
+        cv2.imwrite cannot handle non-ASCII paths on Windows (it uses
+        fopen internally); the project directory may contain CJK chars.
+        """
+        ok, buf = cv2.imencode('.jpg', bgr, [cv2.IMWRITE_JPEG_QUALITY, quality])
+        if not ok:
+            return False
+        with open(path, 'wb') as f:
+            f.write(buf.tobytes())
+        return True
+
+    @staticmethod
+    def _read_jpeg(path):
+        """Read a JPEG via Python open() + imdecode (unicode-safe)."""
+        with open(path, 'rb') as f:
+            return cv2.imdecode(np.frombuffer(f.read(), np.uint8),
+                                cv2.IMREAD_COLOR)
+
     def _worker(self, task_id, upload_path, target_count, smart):
         # KeyboardInterrupt is used as an internal cancellation signal so
         # it cannot be confused with a processing error.
@@ -208,7 +229,6 @@ class VideoProcessor:
             idx = 0
             saved = []  # type: List[str]
             timestamps = []
-            encode_param = [cv2.IMWRITE_JPEG_QUALITY, s.frame_quality]
             while idx <= last_target:
                 self._check_cancel(task_id)
                 if not cap.grab():
@@ -220,7 +240,7 @@ class VideoProcessor:
                     frame = self._apply_orientation(frame, orientation)
                     name = f'frame_{len(saved) + 1:04d}.jpg'
                     path = os.path.join(frame_dir, name)
-                    if not cv2.imwrite(path, frame, encode_param) \
+                    if not self._write_jpeg(path, frame, s.frame_quality) \
                             or not os.path.exists(path) \
                             or os.path.getsize(path) == 0:
                         raise FrameExtractionError(f'图片写入失败: {name}')
@@ -237,13 +257,14 @@ class VideoProcessor:
                 raise FrameExtractionError('成功导出的图片数量过少')
 
             # ---- Thumbnail from the first saved frame
-            thumb = cv2.imread(os.path.join(frame_dir, saved[0]))
+            thumb = self._read_jpeg(os.path.join(frame_dir, saved[0]))
+            if thumb is None:
+                raise FrameExtractionError('缩略图读取失败')
             scale = s.thumbnail_width / thumb.shape[1]
             thumb = cv2.resize(
                 thumb, (s.thumbnail_width, int(thumb.shape[0] * scale)))
             thumb_path = os.path.join(frame_dir, 'thumb.jpg')
-            if not cv2.imwrite(thumb_path, thumb,
-                              [cv2.IMWRITE_JPEG_QUALITY, 80]):
+            if not self._write_jpeg(thumb_path, thumb, 80):
                 raise FrameExtractionError('缩略图生成失败')
 
             # ---- Atomic ZIP package

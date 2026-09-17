@@ -1,143 +1,117 @@
 # 视频帧提取器 (Video Frame Extractor)
 
-一个功能强大、设计精美的视频帧提取工具，专为图像识别训练数据准备而设计。支持智能帧筛选、进度实时显示、历史记录管理，具有响应式界面兼容桌面/平板/手机。
+一个功能强大、设计精美的视频帧提取工具，专为图像识别训练数据准备而设计。上传一段视频后自动提取 **N 张内容一致、清晰可用** 的图片，可批量打包下载，自带历史记录管理。响应式界面兼容桌面 / 平板 / 手机，可作为子模块轻松嵌入已有 Flask 系统。
 
 ## ✨ 主要功能
 
-### 1. 智能帧选择 (Self-Calibration)
-- **模糊检测**：使用拉普拉斯方差算法自动过滤失焦/抖动的模糊帧
-- **稳定段检测**：通过 SSIM 结构相似度识别相机稳定的时间段，跳过移动/遮挡/过渡过程
-- **质量评分**：综合考虑清晰度、对比度、亮度，选择最佳帧
-- **均匀分布**：最终选择的帧在时间上均匀分布，覆盖整个视频的稳定段
+### 1. 智能自校准选帧（三模式自适应）
+针对 **比色皿、培养皿、比色卡** 等实验室拍摄场景，即使拍摄过程中有手入镜、镜头晃动、对焦过程，最终输出的帧都是清晰、稳定、内容一致的目标对象。算法自动识别三种常见拍法：
 
-非常适合**比色皿、培养皿、比色卡**等实验室拍摄场景：即使拍摄过程中有手入镜、镜头晃动、对焦过程，最终输出的帧都是清晰、稳定、内容一致的目标对象。
+| 拍法 | 表现 | 处理策略 |
+|------|------|----------|
+| 逐个停留 | 每个样品停留 1-2 秒 | 检出**稳定段**，段内按时间分配名额、选质量最高帧 |
+| 固定机位取放 | 画面持续静止、样品进出 | 同上，稳定段内自校准去遮挡帧 |
+| 缓慢横移扫拍 | 全程缓慢移动、无静止 | **扫拍模式**，按时间窗选"运动最小+最清晰"瞬间 |
+
+**自校准一致性门**：段内以 medoid 帧为模板，门限由该视频数据自动标定（中位数 − k·MAD），无需手工调参；全局用颜色直方图 + 边缘密度做"场景族"弱门，只剔除黑屏 / 地面 / 人脸等非样品画面。近重复帧自动去重；合格帧不足时逐级放宽门限并给出警告，绝不因算法严格让用户白传一次。
 
 ### 2. 用户体验
 - 🎨 **美观界面**：现代化设计，响应式布局，完美适配手机/平板/桌面
-- 📊 **实时进度**：带进度条和预计剩余时间 (ETA) 显示
-- 🖼️ **即时预览**：处理完成后可在线浏览所有提取的帧
+- 📤 **真实上传进度**：XHR 上传进度条（手机大文件友好）
+- 📊 **实时进度 + ETA**：阶段化进度（分析→筛选→导出→打包）与预计剩余时间
+- 🔄 **刷新自动恢复**：页面刷新后自动回到处理中 / 结果页
+- 🖼️ **即时预览**：处理完成后在线浏览所有提取的帧（画廊 / 大图）
 - 📦 **一键下载**：所有图片打包为 ZIP（含元数据 metadata.json）
 - 🔔 **Toast 通知**：操作反馈清晰直观
-- 📱 **拖拽上传**：支持拖拽文件上传，移动端支持拍照/选择视频
+- 📱 **拖拽上传**：支持拖拽，移动端支持拍照/选择视频
 
 ### 3. 历史记录
-- 自动保存所有处理任务
-- 缩略图预览
-- 支持批量下载
-- 一键删除（同时清理所有相关文件）
-- 帧画廊查看（可逐张下载）
+- 自动保存所有处理任务（含**失败任务**：显示失败原因、仅可删除，可追溯）
+- 缩略图预览、状态徽章（完成 / 失败 / 已取消）
+- 一键下载 ZIP、帧画廊查看、一键删除（同时清理所有相关文件）
 
 ### 4. 健壮性 & 性能
-- ✅ **事务性文件操作**：处理失败自动清理所有中间文件，不会残留脏数据
-- ✅ **原子写入**：任务状态文件先写临时文件再重命名，防止损坏
-- ✅ **任务可取消**：处理中可随时取消，无残留
-- ✅ **断点友好**：后端线程守护，异常不会崩溃整个服务
-- ✅ **后台线程处理**：上传后立即返回，不阻塞 HTTP 请求
-- ✅ **高效采样**：长视频自动抽帧分析，速度快内存占用低
+- ✅ **事务性文件操作**：任何失败/取消 → 帧、视频、上传文件全部回滚清空，不残留脏数据
+- ✅ **任务可取消**：排队中 / 处理中均可取消，无残留
+- ✅ **启动恢复（reaper）**：服务重启时自动把中断的任务标记为失败并清理半成品与孤儿文件，杜绝"后台有数据、页面不显示"
+- ✅ **原子写入**：任务状态文件先写临时文件再原子重命名
+- ✅ **并发排队**：默认最多 2 个任务并行，其余排队并显示等待提示
+- ✅ **高效采样**：自适应密度抽帧（内存占用封顶几十 MB）、grab 跳帧、到达最后目标帧即停
+- ✅ **手机视频旋转纠正**：自动读取旋转元数据（best-effort，不支持时不报错）
+- ✅ **后台线程处理**：上传后立即返回 202，不阻塞 HTTP 请求
 
 ## 🚀 快速开始
 
 ### 环境要求
-- Python 3.8+
-- pip
+- Python 3.9+
+- 依赖仅 3 个：`Flask`、`opencv-python-headless`、`numpy`（无 scikit-image，规避二进制兼容问题）
 
 ### 安装与运行
 
 ```bash
-# 进入项目目录
 cd video-frame-extractor
-
-# 安装依赖
 pip install -r requirements.txt
-
-# 运行
 python run.py
 ```
 
-启动后访问: http://localhost:5000
+启动后访问: http://localhost:5000 （历史页：http://localhost:5000/history）
 
-### 环境变量配置
+## 🔌 集成到已有 Flask 系统（子模块）
 
-| 变量 | 默认值 | 说明 |
-|------|--------|------|
-| `PORT` | 5000 | 服务端口 |
-| `HOST` | 0.0.0.0 | 监听地址 |
-| `DEBUG` | true | 调试模式 |
-| `SECRET_KEY` | dev-secret-key... | Flask secret key |
-| `DATA_FOLDER` | ./data | 数据存储根目录 |
-
-## 🔌 集成到已有 Flask 系统
-
-本项目使用**蓝图 (Blueprint)** 设计，可以非常轻松地作为子模块集成到已有的 Flask 系统中：
-
-### 方式一：使用应用工厂
+项目提供 **扩展装配点** `init_app`，三行代码即可挂进宿主应用，全部路由自动带上 `url_prefix`：
 
 ```python
-from video_frame_extractor.app import create_app
+from app.extensions import init_app
+from app.config import Settings
 
-# 可以通过 config_override 自定义路径
-extractor_app = create_app(config_override={
-    'DATA_FOLDER': '/path/to/your/data/storage',
-    'MAX_CONTENT_LENGTH': 1000 * 1024 * 1024,  # 1GB
-})
-
-# 挂载到主应用（如果使用 DispatcherMiddleware）
-from werkzeug.middleware.dispatcher import DispatcherMiddleware
-app = DispatcherMiddleware(main_app, {
-    '/video-frames': extractor_app
-})
+settings = Settings.from_overrides({'DATA_FOLDER': '/var/data/frames'})
+init_app(your_flask_app, settings, url_prefix='/tools/video-frames')
+# 页面:  /tools/video-frames/         历史: /tools/video-frames/history
+# API:   /tools/video-frames/api/...
 ```
 
-### 方式二：直接注册蓝图（推荐）
+前端所有请求经 `apiUrl()` 基于蓝图根路径拼接，子路径挂载无需改动前端代码。
+
+独立运行仍用应用工厂：
 
 ```python
-from video_frame_extractor.app.routes import frame_extractor_bp
-from video_frame_extractor.app.config import Config
-
-# 初始化文件夹
-Config.init_folders()
-
-# 注册蓝图，指定 url_prefix
-your_app.register_blueprint(frame_extractor_bp, url_prefix='/tools/video-frames')
+from app import create_app
+app = create_app(config_override={'DATA_FOLDER': '/srv/frames-data'})
 ```
 
-注册后可以访问:
-- `/tools/video-frames/` - 提取页面
-- `/tools/video-frames/history` - 历史记录
-- `/tools/video-frames/api/...` - 所有 API 接口
+如需挂在主应用的不同路径下，可配合 `werkzeug.middleware.dispatcher.DispatcherMiddleware`。
 
 ## 📁 项目结构
 
 ```
 video-frame-extractor/
 ├── app/
-│   ├── __init__.py              # Flask 应用工厂
-│   ├── config.py                # 配置文件（易扩展）
-│   ├── routes/                  # 路由层
+│   ├── __init__.py              # 应用工厂 create_app()
+│   ├── extensions.py            # 扩展装配点 init_app()/get_extension()（子模块集成入口）
+│   ├── config.py                # Settings dataclass：全部配置项 + 算法常量
+│   ├── routes/                  # 路由层（全部经 get_extension() 取服务）
 │   │   ├── __init__.py          # 蓝图定义
-│   │   ├── main.py              # 主页/上传 API
-│   │   ├── tasks.py             # 任务状态/下载 API
-│   │   └── history.py           # 历史记录 API
+│   │   ├── main.py              # 主页 / 上传 API
+│   │   ├── tasks.py             # 任务状态 / 取消 / 下载 / 帧服务
+│   │   └── history.py           # 历史列表 / 详情 / 删除
 │   ├── services/                # 业务逻辑层
-│   │   ├── video_processor.py   # 视频处理核心
-│   │   ├── frame_selector.py    # 智能帧选择算法
-│   │   └── task_manager.py      # 任务管理/进度追踪/ETA
+│   │   ├── video_processor.py   # 后台处理工作流（并发排队 / 事务回滚）
+│   │   ├── frame_selector.py    # 智能选帧算法（SSIM / 稳定段 / 自校准门 / 三模式）
+│   │   └── task_manager.py      # 任务状态机 / 进度 / ETA / 启动恢复
 │   ├── utils/                   # 工具层
 │   │   ├── exceptions.py        # 自定义异常
-│   │   └── transaction.py       # 事务性文件操作
-│   ├── static/                  # 前端静态资源
-│   │   ├── css/style.css
-│   │   └── js/{common.js, main.js, history.js}
-│   └── templates/               # Jinja2 模板
-│       ├── base.html
-│       ├── index.html
-│       └── history.html
+│   │   ├── transaction.py       # 事务性文件操作（原子写入 / 回滚）
+│   │   └── validation.py        # task_id / 文件名强校验（防路径穿越）
+│   ├── static/                  # 前端静态资源（css/ js/）
+│   └── templates/               # Jinja2 模板（base/index/history）
 ├── data/                        # 数据存储（自动创建）
-│   ├── uploads/                 # 上传临时文件
-│   ├── videos/                  # 原视频归档
-│   ├── frames/                  # 提取的帧
+│   ├── uploads/                 # 上传临时文件（成功后清除）
+│   ├── videos/                  # 原视频归档（按任务 id 分目录）
+│   ├── frames/                  # 提取的帧 + 缩略图（按任务 id 分目录）
 │   ├── archives/                # ZIP 压缩包
 │   └── tasks/                   # 任务状态 JSON（持久化）
+├── tests/                       # pytest 测试（68 个用例）
+├── conftest.py                  # 共享合成视频夹具
 ├── requirements.txt
 ├── run.py                       # 启动脚本
 └── README.md
@@ -145,62 +119,85 @@ video-frame-extractor/
 
 ## 🧠 智能算法说明
 
-### 帧质量评分
-对每个候选帧计算以下指标并加权：
-1. **清晰度 (50%)**：Laplacian 方差，值越高越清晰
-2. **对比度 (30%)**：灰度标准差，值越高细节越丰富
-3. **亮度 (20%)**：偏离中间灰(128)的程度，偏好正常曝光
-
-### 稳定段检测
-- 相邻帧计算 SSIM 结构相似度
-- 连续 N 帧（默认5帧）相似度超过阈值（0.85）视为稳定段
-- 过渡期（相机移动、手遮挡等）帧被排除
-- 如果没有长稳定段，自动降级为均匀采样模式
-
-### 选帧策略
-- 按稳定段时长比例分配帧数
-- 在每个时间段内选取评分最高的帧
-- 最终结果按帧索引排序，保证时序
+1. **采样**：自适应密度抽帧（候选数 ≈ min(总帧数, max(目标×10, 120))，封顶 600），只保留 320px 灰度缩略图与指标，内存占用封顶几十 MB。
+2. **帧质量评分**：Laplacian 清晰度 (0.6) + 对比度 (0.25) + 曝光度 (0.15)，min-max 归一化。
+3. **稳定段检测**：OpenCV 自实现 SSIM（11×11 高斯窗）计算相邻候选相似度，连续 ≥4 帧超过阈值 (0.82) 判为稳定段，段两端各收 1 帧，保证过渡帧永不入选。
+4. **自校准一致性门（段内严格）**：以 medoid 帧为模板，门限 = max(下限, 中位数 − 2×1.4826×MAD)，自动剔除手遮挡 / 晃过 / 对焦糊帧，无需手工调参。
+5. **全局弱门（全局宽松）**：颜色直方图 + Canny 边缘密度的稳健 MAD 离群检测，只剔除黑屏 / 地面 / 人脸等非样品画面；多数帧异常时自动失效，不反杀正常帧。
+6. **三模式分配**：稳定覆盖比 ≥0.3 → 纯 stable；>0 → mixed（稳定段 + 扫拍补充）；=0 → sweep（时间窗内选"质量 − 运动惩罚"最高帧）；大余数法按段长比例分配名额。
+7. **去重与兜底**：近重复帧 (SSIM>0.95) 去重并回填；门限逐级放松 (0.55→0.45→0.35) → 全视频 sweep；不足目标但 ≥min(3, 目标) 时成功并写警告，为空抛错。
 
 ## 🔒 API 接口
 
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| GET | `/` | 上传页面 |
-| GET | `/history` | 历史记录页面 |
-| POST | `/api/upload` | 上传视频开始处理 (multipart/form-data) |
-| GET | `/api/task/<id>` | 获取任务状态/进度 (用于轮询) |
-| POST | `/api/task/<id>/cancel` | 取消任务 |
-| GET | `/api/task/<id>/download` | 下载 ZIP 压缩包 |
-| GET | `/api/task/<id>/frames` | 列出所有帧信息 |
-| GET | `/api/task/<id>/frame/<file>` | 获取单张图片 |
-| GET | `/api/task/<id>/thumbnail` | 获取缩略图 |
-| GET | `/api/task/<id>/details` | 获取任务完整详情 |
-| GET | `/api/history` | 获取历史列表 |
-| DELETE | `/api/task/<id>` | 删除任务及相关文件 |
+| 方法 | 路径 | 说明 | 异常行为 |
+|------|------|------|----------|
+| GET | `/` | 上传页面 | 200 |
+| GET | `/history` | 历史记录页面 | 200 |
+| POST | `/api/upload` | 上传视频开始处理 | 400 格式不支持/无文件；413 超过 500MB；202 成功返回 task_id |
+| GET | `/api/task/<id>` | 任务状态/进度（轮询） | 404 不存在；400 非法 id |
+| POST | `/api/task/<id>/cancel` | 取消任务 | 200 已请求/已结束 |
+| GET | `/api/task/<id>/download` | 下载 ZIP | 404 未完成/不存在 |
+| GET | `/api/task/<id>/frames` | 列出所有帧信息 | 404 未完成/不存在 |
+| GET | `/api/task/<id>/frame/<file>` | 获取单张图片 | 404 非法文件名/不存在 |
+| GET | `/api/task/<id>/thumbnail` | 获取缩略图 | 404 未完成/不存在 |
+| GET | `/api/task/<id>/details` | 任务完整详情 | 404/400 |
+| GET | `/api/history?limit=N` | 历史列表（含失败/取消任务） | 200 |
+| DELETE | `/api/task/<id>` | 删除任务及相关文件（幂等） | 200 |
 
 ### 上传参数
 
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `video` | File | 是 | 视频文件 |
-| `frame_count` | int | 否 | 需要提取的帧数，默认20，范围1-500 |
-| `smart_selection` | bool | 否 | 是否启用智能筛选，默认true |
+| `video` | File | 是 | 视频文件（mp4/avi/mov/mkv/webm/flv/wmv，≤500MB） |
+| `frame_count` | int | 否 | 提取帧数，默认 20，范围 1-500 |
+| `smart_selection` | bool | 否 | 智能筛选，默认 true |
 
-## 🛠️ 开发说明
+### 任务状态
 
-### 代码质量
-- 严格分层：routes → services → utils
-- 完整的类型提示（docstrings）
-- 自定义异常体系，错误处理清晰
-- 日志记录完整
-- 前端模块化，代码可读性强
+`pending`（排队中）→ `processing` → `analyzing` → `extracting` → `packaging` → `completed`；任意阶段可 `cancelled`；异常 → `failed`（含失败原因）；服务重启中断 → `failed`（"服务重启导致任务中断，请重新上传视频"）。
 
-### 扩展建议
-- 添加 Celery + Redis 支持分布式任务队列（当前使用线程）
-- 添加 WebSocket (Socket.IO) 实现服务端推送替代轮询
-- 添加用户认证（如果需要多用户隔离）
-- 添加更多图像处理选项（裁剪、 resize、格式转换）
+## 📦 下载内容
+
+ZIP 内含：`frame_0001.jpg ... frame_00NN.jpg` + `metadata.json`（源视频名/时长/分辨率/fps/总帧数、提取帧数、各帧时间戳、selection_mode、warnings）。
+
+## ⚙️ 配置项
+
+| 配置字段 | 默认值 | 说明 |
+|----------|--------|------|
+| `data_folder` | `./data` | 数据根目录（环境变量 `DATA_FOLDER`） |
+| `secret_key` | dev... | Flask secret（环境变量 `SECRET_KEY`） |
+| `max_content_length` | 500MB | 上传上限 |
+| `allowed_extensions` | mp4/avi/mov/mkv/webm/flv/wmv | 允许的格式 |
+| `default_frame_count` / `min_frames` / `max_frames` | 20 / 1 / 500 | 提取帧数范围 |
+| `frame_quality` / `thumbnail_width` | 95 / 320 | JPEG 质量 / 缩略图宽度 |
+| `blur_floor` | 40.0 | 清晰度下限（模糊剔除） |
+| `stability_threshold` | 0.82 | 稳定段 SSIM 阈值 |
+| `stable_window` | 4 | 稳定段最少连续帧数 |
+| `dedup_threshold` | 0.95 | 近重复帧去重阈值 |
+| `candidate_floor` / `candidate_multiplier` / `candidate_cap` | 120 / 10 / 600 | 采样密度参数 |
+| `stable_coverage_ratio` | 0.30 | 稳定覆盖比分流阈值 |
+| `motion_penalty` | 0.35 | 扫拍模式运动惩罚权重 |
+| `max_concurrent_tasks` | 2 | 最大并行处理任务数 |
+| `progress_save_interval` | 1.0 | 进度落盘间隔（秒） |
+
+运行参数环境变量：`PORT`（默认 5000）、`HOST`（默认 0.0.0.0）、`DEBUG`（默认 true）。
+
+## 🛰️ 离线部署
+
+前端 Tailwind 与 FontAwesome 走公网 CDN（默认）。内网离线环境只需：
+
+1. 下载 `https://cdn.tailwindcss.com` 与 FontAwesome CSS（及其字体文件）到 `app/static/vendor/`；
+2. 修改 `app/templates/base.html` 中两行 CDN 引用为 `{{ url_for('static', filename='vendor/...') }}`。
+
+除此之外无任何外网依赖。
+
+## 🧪 测试
+
+```bash
+python -m pytest -v        # 68 个用例：单元（校验/事务/状态机/选帧）+ API + 端到端
+```
+
+端到端覆盖：稳定段视频只选稳定帧、扫拍视频 sweep 模式、API 取消清理全部目录、模拟重启恢复（中断任务标记失败 + 孤儿清理 + 已完成任务保留）、ZIP 内容校验。
 
 ## 📝 许可证
 
