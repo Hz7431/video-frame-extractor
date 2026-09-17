@@ -51,10 +51,13 @@ def test_success_pipeline(tmp_path, settings):
     assert 'thumb.jpg' in files
     jpgs = [f for f in files if f != 'thumb.jpg']
     assert len(jpgs) == 10
-    # Naming: '<stem>_<SS>s<FFFF>帧_第<NNN>张.jpg' (4 s video / 120 frames)
-    name_re = re.compile(r'^实验视频_\d{2}s\d{4}帧_第\d{3}张\.jpg$')
+    # Naming (ASCII-only): Chinese upload names fall back to
+    # 'video_<task-id-prefix>_<SS>s<FFFF>f_<NNN>.jpg' (4 s / 120 frames).
+    name_re = re.compile(
+        r'^video_[0-9a-f]{8}_\d{2}s\d{4}f_\d{3}\.jpg$')
     assert all(name_re.match(f) for f in jpgs), jpgs
-    assert jpgs[0].endswith('第001张.jpg'), jpgs[0]
+    assert jpgs[0].endswith('f_001.jpg'), jpgs[0]
+    assert all(f.isascii() for f in jpgs), jpgs
     frames = result['frames']
     # Export order is chronological: source frames strictly increasing,
     # timestamps non-decreasing, 第N张 assigned in that order.

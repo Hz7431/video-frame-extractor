@@ -15,12 +15,13 @@ TASK_ID_RE = re.compile(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 )
 # thumb.jpg, legacy frame_0001.jpg, the previous
-# '<stem>_<MMmSSs>_<NNN>.jpg' naming, and the current
-# '<stem>_<S>s<F>帧_第<NNN>张.jpg' naming (stems may contain CJK chars).
+# '<stem>_<MMmSSs>_<NNN>.jpg' / '<stem>_<S>s<F>帧_第<NNN>张.jpg' schemes,
+# and the current ASCII-only '<stem>_<S>s<F>f_<NNN>.jpg' scheme.
 FRAME_FILE_RE = re.compile(
     r'^(?:thumb|frame_\d{4}'
     r'|[\w.\-]+_(?:\d{2}h)?\d{2}m\d{2}s_\d{3}'
-    r'|[\w.\-]+_\d+s\d+帧_第\d{3}张)\.jpg$',
+    r'|[\w.\-]+_\d+s\d+帧_第\d{3}张'
+    r'|[A-Za-z0-9._\-]+_\d+s\d+f_\d{3})\.jpg$',
     re.UNICODE,
 )
 
@@ -75,14 +76,19 @@ def safe_source_filename(original: str, fallback: str = 'video') -> str:
 _UNSAFE_NAME_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 _WHITESPACE_RE = re.compile(r'\s+')
 _DUPLICATE_UNDERSCORE_RE = re.compile(r'_+')
+# Exported frame filenames must stay ASCII-only (ML pipelines and some
+# filesystems/tools do not handle non-ASCII paths well).
+_NON_ASCII_RE = re.compile(r'[^A-Za-z0-9._\-\s]')
 
 
 def safe_video_stem(original: str, fallback: str = 'video') -> str:
-    """Turn an uploaded video name into a filesystem-safe prefix.
+    """Turn an uploaded video name into an ASCII-only filesystem-safe
+    prefix for exported frame names.
 
-    Unlike secure_filename(), non-ASCII characters (e.g. Chinese names
-    such as '比色皿实验') are preserved. Illegal Windows characters,
-    path separators and whitespace are replaced with underscores.
+    Illegal Windows characters and whitespace become underscores; all
+    other non-ASCII characters (e.g. Chinese names such as '比色皿实验')
+    are removed. If nothing remains, the fallback is used (the caller
+    passes 'video_<task-id-prefix>' so names stay unique across tasks).
     The result is capped at 60 characters and never empty.
     """
     stem = original or ''
@@ -90,6 +96,7 @@ def safe_video_stem(original: str, fallback: str = 'video') -> str:
     # Windows would interpret a leading 'x:' as a drive letter.
     stem = _UNSAFE_NAME_RE.sub('_', stem)
     stem = os.path.splitext(os.path.basename(stem))[0]
+    stem = _NON_ASCII_RE.sub('', stem)
     stem = _WHITESPACE_RE.sub('_', stem.strip())
     stem = _DUPLICATE_UNDERSCORE_RE.sub('_', stem).strip('._ -')
     return stem[:60] or fallback
@@ -105,17 +112,17 @@ def number_width(max_value: int, minimum: int = 2) -> int:
 def build_frame_filename(stem: str, seq: int, timestamp: float,
                          source_frame: int, seconds_width: int = 2,
                          frame_width: int = 4) -> str:
-    """Compose an exported frame name.
+    """Compose an ASCII-only exported frame name.
 
-    Format: '<video-stem>_<seconds>s<source-frame>帧_第<seq>张.jpg',
-    e.g. '比色皿实验_083s2490帧_第007张.jpg' (83rd second, original video
+    Format: '<video-stem>_<seconds>s<source-frame>f_<seq>.jpg',
+    e.g. 'cuvette-01_083s2490f_007.jpg' (83rd second, original video
     frame 2490, the 7th extracted image). Seconds and source-frame
     numbers are zero-padded to a width derived from the video duration /
     total frame count, so lexical filename order equals chronological
-    order (time-series training friendly); the 第N张 sequence is 1-based
-    and three digits.
+    order (time-series training friendly); the sequence number is
+    1-based and three digits.
     """
     secs = max(0, int(float(timestamp)))
     return (f'{safe_video_stem(stem)}'
-            f'_{secs:0{seconds_width}d}s{int(source_frame):0{frame_width}d}帧'
-            f'_第{int(seq):03d}张.jpg')
+            f'_{secs:0{seconds_width}d}s{int(source_frame):0{frame_width}d}f'
+            f'_{int(seq):03d}.jpg')

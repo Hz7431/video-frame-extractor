@@ -28,6 +28,9 @@ def test_task_id_rejects(bad):
     '比色皿实验_083s2490帧_第007张.jpg',
     '实验视频_00s0000帧_第001张.jpg',
     '长视频_3723s111690帧_第500张.jpg',
+    'cuvette-01_083s2490f_007.jpg',
+    'video_a1b2c3d4_00s0012f_001.jpg',
+    'sample.A_b_199s5970f_500.jpg',
 ])
 def test_frame_name_accepts(name):
     assert validate_frame_filename(name) == name
@@ -40,7 +43,11 @@ def test_frame_name_accepts(name):
                                  'a_01:23_001.jpg', 'x.exe',
                                  '比色皿实验_83s2490_第007张.jpg',
                                  '比色皿实验_83帧2490s_第007张.jpg',
-                                 '比色皿实验_83s2490帧_第7张.jpg'])
+                                 '比色皿实验_83s2490帧_第7张.jpg',
+                                 'cuvette_83s2490_007.jpg',
+                                 'cuvette_83f2490s_007.jpg',
+                                 'cuvette_83s2490f_7.jpg',
+                                 '比色皿实验_083s2490f_007.jpg'])
 def test_frame_name_rejects(bad):
     with pytest.raises(ValueError):
         validate_frame_filename(bad)
@@ -64,7 +71,8 @@ def test_safe_source_filename_handles_unicode_and_empty():
 
 
 @pytest.mark.parametrize('raw,expected', [
-    ('比色皿实验.mp4', '比色皿实验'),
+    ('比色皿实验.mp4', 'video'),
+    ('比色皿cuvette-01.mp4', 'cuvette-01'),
     ('dish 01.MOV', 'dish_01'),
     ('a:b c*d.mp4', 'a_b_c_d'),
     ('   ', 'video'),
@@ -72,6 +80,10 @@ def test_safe_source_filename_handles_unicode_and_empty():
 ])
 def test_safe_video_stem(raw, expected):
     assert safe_video_stem(raw) == expected
+
+
+def test_safe_video_stem_custom_fallback():
+    assert safe_video_stem('实验视频.mp4', fallback='video_ab12cd34') == 'video_ab12cd34'
 
 
 @pytest.mark.parametrize('max_value,minimum,width', [
@@ -83,14 +95,19 @@ def test_number_width(max_value, minimum, width):
 
 
 def test_build_frame_filename_roundtrip():
-    name = build_frame_filename('比色皿实验.mp4', 7, 83.456, 2490,
+    name = build_frame_filename('cuvette-01.mp4', 7, 83.456, 2490,
                                 seconds_width=3, frame_width=4)
-    assert name == '比色皿实验_083s2490帧_第007张.jpg'
+    assert name == 'cuvette-01_083s2490f_007.jpg'
+    assert name.isascii()
     assert validate_frame_filename(name) == name
+    # Chinese-only stems collapse to the ASCII fallback.
+    cjk = build_frame_filename('比色皿实验.mp4', 1, 0.0, 12)
+    assert cjk == 'video_00s0012f_001.jpg' and cjk.isascii()
     # Same second still yields unique names thanks to the source frame.
     a = build_frame_filename('v', 1, 10.0, 300)
     b = build_frame_filename('v', 2, 10.9, 315)
     assert a != b
+    assert a.isascii() and b.isascii()
 
 
 def test_frame_filename_lexical_order_is_time_order():

@@ -180,9 +180,12 @@ class VideoProcessor:
             if total <= 0 or width <= 0 or height <= 0:
                 raise VideoCorruptError('视频元数据异常（帧数或分辨率为 0）')
             duration = total / fps
-            # Prefix for exported frame names: the ORIGINAL uploaded
-            # filename (may contain CJK), not the sanitised stored name.
-            video_stem = safe_video_stem(tm.get_task(task_id)['video_filename'])
+            # ASCII-only prefix for exported frame names: the ORIGINAL
+            # uploaded filename. Non-ASCII names (e.g. Chinese) lose the
+            # stem entirely, so fall back to a unique task-id prefix.
+            video_stem = safe_video_stem(
+                tm.get_task(task_id)['video_filename'],
+                fallback=f'video_{task_id[:8]}')
             # Zero-pad widths derived from this video so that filename
             # lexical order == chronological order (time-series friendly).
             sec_width = number_width(duration, minimum=2)
@@ -305,7 +308,7 @@ class VideoProcessor:
                 'frame_timestamps': timestamps,
                 'frame_files': saved,
                 'frame_source_frames': source_frames,
-                'filename_pattern': '<视频名前缀>_<秒数>s<源视频帧号>帧_第<序号>张.jpg',
+                'filename_pattern': '<video-stem>_<S>s<F>f_<NNN>.jpg (ASCII-only)',
             }
             with zipfile.ZipFile(tmp_archive, 'w', zipfile.ZIP_DEFLATED) as zf:
                 for name in saved:
