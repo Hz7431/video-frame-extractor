@@ -1,0 +1,101 @@
+import io
+import os
+import time
+import json
+
+from conftest import make_video
+
+
+def post_video(app, path, n=10, smart='true'):
+    with open(path, 'rb') as f:
+        data = {
+            'video': (io.BytesIO(f.read()), '比色皿-01.mp4'),
+            'frame_count': str(n),
+            'smart_selection': smart,
+        }
+        return app.test_client().post(
+            '/api/upload', data=data, content_type='multipart/form-data',
+            headers={'X-Requested-With': 'XMLHttpRequest'})
+
+
+def wait_terminal(app, tid, timeout=60):
+    ext = app.extensions['frame_extractor']
+    ext.processor.wait_task(tid, timeout)
+    return ext.task_manager.get_task(tid)
+
+
+def test_upload_and_poll_flow(tmp_path, settings, app):
+    video = make_video(str(tmp_path / 'x.mp4'))
+    client = app.test_client()
+    resp = post_video(app, video)
+    assert resp.status_code == 202, resp.get_json()
+    tid = resp.get_json()['task_id']
+    task = wait_terminal(app, tid)
+    assert task['status'] == 'completed'
+
+    status = client.get(f'/api/task/{tid}').get_json()
+    assert status['progress'] == 100
+
+    frames = client.get(f'/api/task/{tid}/frames').get_json()
+    assert frames['count'] == 10
+    first = frames['files'][0]
+    assert client.get(f'/api/task/{tid}/frame/{first}').status_code == 200
+    assert client.get(f'/api/task/{tid}/thumbnail').status_code == 200
+
+    dl = client.get(f'/api/task/{tid}/download')
+    assert dl.status_code == 200
+    assert dl.mimetype == 'application/zip'
+
+    details = client.get(f'/api/task/{tid}/details').get_json()
+    assert details['result']['frames']['count'] == 10
+
+
+def test_history_lists_completed(tmp_path, settings, app):
+    video = make_video(str(tmp_path / 'y.mp4'))
+    resp = post_video(app, video, n=6)
+    tid = resp.get_json()['task_id']
+    wait_terminal(app, tid)
+    data = app.test_client().get('/api/history?limit=20').get_json()
+    assert data['count'] >= 1
+    item = next(t for t in data['tasks'] if t['task_id'] == tid)
+    assert item['status'] == 'completed'
+    assert item['frame_count_extracted'] == 6
+
+
+def test_delete_is_idempotent_and_cleans(tmp_path, settings, app):
+    video = make_video(str(tmp_path / 'z.mp4'))
+    tid = post_video(app, video).get_json()['task_id']
+    wait_terminal(app, tid)
+    client = app.test_client()
+    assert client.delete(f'/api/task/{tid}').status_code == 200
+    assert client.delete(f'/api/task/{tid}').status_code == 200
+    assert client.get(f'/api/task/{tid}').status_code == 404
+    assert not os.path.exists(os.path.join(settings.frame_folder, tid))
+
+
+def test_invalid_task_id_400(tmp_path, settings, app):
+    client = app.test_client()
+    assert client.get('/api/task/../etc').status_code in (400, 404)
+    assert client.get('/api/task/abc/frame/frame_0001.jpg').status_code in (400, 404)
+
+
+def test_bad_extension_rejected(tmp_path, settings, app):
+    client = app.test_client()
+    resp = client.post('/api/upload', data={
+        'video': (io.BytesIO(b'xxxx'), 'notes.txt'),
+    }, content_type='multipart/form-data')
+    assert resp.status_code == 400
+
+
+def test_failed_task_visible_in_history(tmp_path, settings, app):
+    client = app.test_client()
+    resp = client.post('/api/upload', data={
+        'video': (io.BytesIO(b'broken bytes'), 'bad.mp4'),
+    }, content_type='multipart/form-data')
+    tid = resp.get_json()['task_id']
+    task = wait_terminal(app, tid)
+    assert task['status'] == 'failed'
+    data = client.get('/api/history').get_json()
+    item = next(t for t in data['tasks'] if t['task_id'] == tid)
+    assert item['status'] == 'failed'
+    assert item['error']

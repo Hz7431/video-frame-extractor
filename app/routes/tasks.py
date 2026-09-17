@@ -1,5 +1,6 @@
 """Task status, cancellation, downloads and frame serving."""
 import os
+import posixpath
 
 from flask import jsonify, request, send_from_directory, abort
 
@@ -60,8 +61,10 @@ def download_archive(task_id):
 def get_frame(task_id, filename):
     ext, _task = _get_task_or_404(task_id)
     validate_frame_filename(filename)
+    # Forward-slash relative path: werkzeug safe_join rejects a path that
+    # already contains os.sep (backslash on Windows).
     return send_from_directory(
-        ext.settings.frame_folder, os.path.join(task_id, filename),
+        ext.settings.frame_folder, posixpath.join(task_id, filename),
         mimetype='image/jpeg')
 
 
