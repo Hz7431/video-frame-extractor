@@ -1,91 +1,58 @@
-"""
-Main routes: home page and video upload
-"""
+"""Page and upload routes."""
 import os
-import uuid
-from flask import render_template, request, jsonify, current_app
-from werkzeug.utils import secure_filename
+
+from flask import render_template, request, jsonify
+
 from . import frame_extractor_bp
-from ..config import Config
-from ..utils.exceptions import VideoUploadError
-from ..services import TaskManager, VideoProcessor, TaskStatus
-
-video_processor = VideoProcessor()
-task_manager = TaskManager()
+from ..extensions import get_extension
+from ..utils.validation import clamp_frame_count, safe_source_filename
 
 
-def allowed_file(filename: str) -> bool:
+def _allowed(filename, settings):
     return '.' in filename and \
-           filename.rsplit('.', 1)[1].lower() in Config.ALLOWED_EXTENSIONS
+        filename.rsplit('.', 1)[1].lower() in settings.allowed_extensions
 
 
 @frame_extractor_bp.route('/')
 def index():
-    """Render the main application page"""
     return render_template('index.html')
 
 
 @frame_extractor_bp.route('/api/upload', methods=['POST'])
 def upload_video():
-    """
-    Handle video upload with robust error handling.
-    Uses transaction pattern: either everything succeeds or nothing is saved.
-    """
+    ext = get_extension()
+    settings, tm, vp = ext.settings, ext.task_manager, ext.processor
+
+    file = request.files.get('video')
+    if file is None or not file.filename:
+        return jsonify({'error': '未选择视频文件'}), 400
+    if not _allowed(file.filename, settings):
+        return jsonify({'error': '不支持的文件格式，支持：'
+                        + ', '.join(settings.allowed_extensions)}), 400
+
+    frame_count = clamp_frame_count(request.form.get('frame_count'), settings)
+    smart = request.form.get('smart_selection', 'true').lower() == 'true'
+
+    task_id = tm.create_task(file.filename, frame_count)
+    upload_dir = os.path.join(settings.upload_folder, task_id)
+    os.makedirs(upload_dir, exist_ok=True)
+    source_name = safe_source_filename(file.filename)
+    upload_path = os.path.join(upload_dir, source_name)
+
     try:
-        # Validate request
-        if 'video' not in request.files:
-            return jsonify({'error': 'No video file provided'}), 400
-
-        file = request.files['video']
-        if file.filename == '':
-            return jsonify({'error': 'No file selected'}), 400
-
-        if not allowed_file(file.filename):
-            return jsonify({
-                'error': f'Unsupported file format. Allowed: {", ".join(Config.ALLOWED_EXTENSIONS)}'
-            }), 400
-
-        # Get parameters
-        try:
-            frame_count = int(request.form.get('frame_count', Config.DEFAULT_FRAME_COUNT))
-            frame_count = max(Config.MIN_FRAMES, min(Config.MAX_FRAMES, frame_count))
-        except ValueError:
-            frame_count = Config.DEFAULT_FRAME_COUNT
-
-        smart_selection = request.form.get('smart_selection', 'true').lower() == 'true'
-
-        # Secure filename and create unique paths
-        filename = secure_filename(file.filename)
-        unique_id = str(uuid.uuid4())[:8]
-        upload_filename = f"{unique_id}_{filename}"
-        upload_path = os.path.join(Config.UPLOAD_FOLDER, upload_filename)
-
-        # Save uploaded file
-        try:
-            file.save(upload_path)
-        except Exception as e:
-            raise VideoUploadError(f"Failed to save uploaded file: {str(e)}")
-
-        # Verify the file was saved correctly
+        file.save(upload_path)
         if not os.path.exists(upload_path) or os.path.getsize(upload_path) == 0:
-            if os.path.exists(upload_path):
-                os.remove(upload_path)
-            raise VideoUploadError("Uploaded file is empty or could not be saved")
+            raise OSError('saved file is empty')
+    except Exception:
+        # Upload never started processing: remove record + partial files.
+        tm.delete_task(task_id)
+        return jsonify({'error': '视频上传失败，请重试'}), 400
 
-        # Create task and start processing
-        task_id = task_manager.create_task(filename, frame_count)
-        task_manager.update_progress(task_id, 2, "Upload received, starting processing...",
-                                    TaskStatus.PROCESSING)
-        video_processor.start_processing(task_id, upload_path, frame_count, smart_selection)
+    try:
+        vp.start_processing(task_id, upload_path, frame_count, smart)
+    except Exception as exc:
+        tm.fail_task(task_id, f'无法启动处理：{exc}')
+        return jsonify({'error': '服务繁忙，请稍后重试'}), 503
 
-        return jsonify({
-            'success': True,
-            'task_id': task_id,
-            'message': 'Video uploaded and processing started'
-        }), 202
-
-    except VideoUploadError as e:
-        return jsonify({'error': str(e)}), 400
-    except Exception as e:
-        current_app.logger.error(f"Upload error: {e}", exc_info=True)
-        return jsonify({'error': 'An unexpected error occurred during upload'}), 500
+    return jsonify({'success': True, 'task_id': task_id,
+                    'message': '上传成功，开始处理'}), 202
