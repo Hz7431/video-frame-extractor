@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="视频帧提取工具 - 用于图像识别训练数据准备">
+    <title>{% block title %}视频帧提取器{% endblock %}</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            200: '#bfdbfe',
+                            300: '#93c5fd',
+                            400: '#60a5fa',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                            800: '#1e40af',
+                            900: '#1e3a8a',
+                        }
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'system-ui', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    {% block extra_head %}{% endblock %}
+</head>
+<body class="bg-gray-50 min-h-screen flex flex-col">
+    <!-- Navigation -->
+    <nav class="bg-white shadow-sm border-b border-gray-200 sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between h-16">
+                <div class="flex items-center">
+                    <a href="{{ url_for('frame_extractor.index') }}" class="flex items-center space-x-3">
+                        <div class="w-10 h-10 bg-primary-500 rounded-lg flex items-center justify-center">
+                            <i class="fas fa-film text-white text-lg"></i>
+                        </div>
+                        <div>
+                            <h1 class="text-xl font-bold text-gray-900">视频帧提取器</h1>
+                            <p class="text-xs text-gray-500 hidden sm:block">ML训练数据准备工具</p>
+                        </div>
+                    </a>
+                </div>
+                <div class="flex items-center space-x-1 sm:space-x-4">
+                    <a href="{{ url_for('frame_extractor.index') }}"
+                       class="px-3 py-2 rounded-lg text-sm font-medium transition-colors
+                              {% if request.endpoint == 'frame_extractor.index' %}
+                                  bg-primary-100 text-primary-700
+                              {% else %}
+                                  text-gray-600 hover:bg-gray-100
+                              {% endif %}">
+                        <i class="fas fa-upload mr-1 sm:mr-2"></i>
+                        <span class="hidden sm:inline">提取帧</span>
+                    </a>
+                    <a href="{{ url_for('frame_extractor.history_page') }}"
+                       class="px-3 py-2 rounded-lg text-sm font-medium transition-colors
+                              {% if request.endpoint == 'frame_extractor.history_page' %}
+                                  bg-primary-100 text-primary-700
+                              {% else %}
+                                  text-gray-600 hover:bg-gray-100
+                              {% endif %}">
+                        <i class="fas fa-history mr-1 sm:mr-2"></i>
+                        <span class="hidden sm:inline">历史记录</span>
+                    </a>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="flex-1">
+        {% block content %}{% endblock %}
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t border-gray-200 py-4 mt-8">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <p class="text-center text-sm text-gray-500">
+                视频帧提取工具 - 智能筛选 · 快速处理 · 一键下载
+            </p>
+        </div>
+    </footer>
+
+    <!-- Toast notifications container -->
+    <div id="toast-container" class="fixed bottom-4 right-4 z-50 space-y-2"></div>
+
+    <!-- Common JS utilities -->
+    <script src="{{ url_for('static', filename='js/common.js') }}"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

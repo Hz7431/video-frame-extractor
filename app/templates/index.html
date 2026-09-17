@@ -1,0 +1,239 @@
+{% extends "base.html" %}
+
+{% block title %}视频帧提取 - 智能帧选择器{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto px-4 py-8">
+    <!-- Header -->
+    <div class="text-center mb-8 slide-up">
+        <h2 class="text-3xl font-bold text-gray-900 mb-2">视频帧提取工具</h2>
+        <p class="text-gray-600">上传视频，智能筛选高质量帧，一键导出用于图像识别训练</p>
+    </div>
+
+    <!-- Upload Section -->
+    <div id="upload-section" class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 md:p-8 slide-up">
+        <!-- Upload Zone -->
+        <div id="upload-zone" class="upload-zone rounded-xl p-8 md:p-12 text-center min-h-[280px] flex flex-col items-center justify-center">
+            <div id="upload-empty" class="space-y-4">
+                <div class="w-20 h-20 bg-primary-100 rounded-full flex items-center justify-center mx-auto">
+                    <i class="fas fa-cloud-upload-alt text-primary-500 text-4xl"></i>
+                </div>
+                <div>
+                    <p class="text-lg font-medium text-gray-700">拖拽视频文件到此处</p>
+                    <p class="text-gray-500 mt-1">或点击选择文件</p>
+                </div>
+                <p class="text-sm text-gray-400">
+                    支持 MP4, AVI, MOV, MKV, WEBM 等格式 · 最大 500MB
+                </p>
+                <button type="button" id="select-file-btn"
+                        class="bg-primary-500 hover:bg-primary-600 text-white px-6 py-2.5 rounded-lg font-medium transition-colors inline-flex items-center space-x-2">
+                    <i class="fas fa-file-video"></i>
+                    <span>选择视频文件</span>
+                </button>
+            </div>
+
+            <div id="file-selected" class="hidden space-y-4 w-full max-w-md">
+                <div class="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto">
+                    <i class="fas fa-file-video text-green-500 text-3xl"></i>
+                </div>
+                <div>
+                    <p id="selected-filename" class="text-lg font-medium text-gray-700 truncate px-4"></p>
+                    <p id="selected-filesize" class="text-gray-500 mt-1"></p>
+                </div>
+                <button type="button" id="change-file-btn"
+                        class="text-gray-500 hover:text-primary-600 text-sm transition-colors">
+                    <i class="fas fa-exchange-alt mr-1"></i>更换文件
+                </button>
+            </div>
+
+            <input type="file" id="video-input" accept="video/*" class="hidden">
+        </div>
+
+        <!-- Settings -->
+        <div id="settings-panel" class="mt-6 space-y-6 hidden">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <!-- Frame Count -->
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">
+                        <i class="fas fa-images mr-1 text-gray-400"></i>提取帧数
+                        <span class="text-gray-400 font-normal">（建议 10-50 张）</span>
+                    </label>
+                    <div class="flex items-center space-x-3">
+                        <input type="range" id="frame-count-slider" min="5" max="100" value="20"
+                               class="flex-1 h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-primary-500">
+                        <input type="number" id="frame-count-input" value="20" min="1" max="500"
+                               class="w-20 px-3 py-2 border border-gray-300 rounded-lg text-center focus:ring-2 focus:ring-primary-500 focus:border-primary-500">
+                    </div>
+                    <p class="text-xs text-gray-400 mt-1">将均匀分布在视频中，智能筛选清晰稳定的帧</p>
+                </div>
+
+                <!-- Smart Selection -->
+                <div class="flex items-center justify-between p-4 bg-gray-50 rounded-xl">
+                    <div>
+                        <label class="text-sm font-medium text-gray-700">
+                            <i class="fas fa-magic mr-1 text-purple-500"></i>智能帧筛选
+                        </label>
+                        <p class="text-xs text-gray-500 mt-1">自动过滤模糊/抖动/遮挡的帧</p>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="checkbox" id="smart-selection" checked class="sr-only peer">
+                        <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Info tips -->
+            <div class="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                <div class="flex items-start">
+                    <i class="fas fa-lightbulb text-blue-500 mt-0.5 mr-3"></i>
+                    <div class="text-sm text-blue-800">
+                        <p class="font-medium mb-1">拍摄建议</p>
+                        <ul class="text-blue-700 space-y-0.5 text-xs">
+                            <li>• 保持相机稳定，尽量减少晃动</li>
+                            <li>• 确保光线均匀充足，避免强烈反光</li>
+                            <li>• 缓慢移动拍摄对象，每个样品停留 1-2 秒</li>
+                            <li>• 智能模式会自动跳过模糊和过渡帧</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Start Button -->
+            <button type="button" id="start-processing-btn"
+                    class="w-full bg-primary-500 hover:bg-primary-600 disabled:bg-gray-300 text-white py-3 rounded-xl font-medium transition-colors flex items-center justify-center space-x-2 text-lg">
+                <i class="fas fa-play"></i>
+                <span>开始提取帧</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Processing Section -->
+    <div id="processing-section" class="hidden bg-white rounded-2xl shadow-sm border border-gray-200 p-6 md:p-8 slide-up">
+        <div class="text-center mb-6">
+            <div class="w-20 h-20 mx-auto mb-4 relative">
+                <div class="spinner w-20 h-20"></div>
+                <i class="fas fa-cog text-primary-500 text-2xl absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2"></i>
+            </div>
+            <h3 id="processing-title" class="text-xl font-semibold text-gray-800">正在处理视频...</h3>
+            <p id="processing-status" class="text-gray-500 mt-1 processing-pulse">准备中</p>
+        </div>
+
+        <!-- Progress Bar -->
+        <div class="mb-6">
+            <div class="flex justify-between text-sm mb-2">
+                <span id="progress-percent" class="font-medium text-gray-700">0%</span>
+                <span id="progress-eta" class="text-gray-500">
+                    <i class="fas fa-clock mr-1"></i>计算中...
+                </span>
+            </div>
+            <div class="w-full bg-gray-200 rounded-full h-3 overflow-hidden">
+                <div id="progress-bar" class="progress-bar-animated h-full rounded-full transition-all duration-300" style="width: 0%"></div>
+            </div>
+            <div class="flex justify-between text-xs text-gray-400 mt-2">
+                <span id="frames-extracted">0 帧已提取</span>
+                <span id="video-info"></span>
+            </div>
+        </div>
+
+        <!-- Cancel Button -->
+        <button type="button" id="cancel-processing-btn"
+                class="w-full border border-red-200 text-red-600 hover:bg-red-50 py-2.5 rounded-lg font-medium transition-colors flex items-center justify-center space-x-2">
+            <i class="fas fa-times"></i>
+            <span>取消处理</span>
+        </button>
+    </div>
+
+    <!-- Result Section -->
+    <div id="result-section" class="hidden bg-white rounded-2xl shadow-sm border border-gray-200 p-6 md:p-8 slide-up">
+        <div class="text-center mb-6">
+            <div class="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <i class="fas fa-check text-green-500 text-4xl"></i>
+            </div>
+            <h3 class="text-xl font-semibold text-gray-800">处理完成！</h3>
+            <p id="result-summary" class="text-gray-500 mt-1"></p>
+        </div>
+
+        <!-- Preview Thumbnail -->
+        <div class="mb-6">
+            <div class="bg-gray-100 rounded-xl overflow-hidden aspect-video flex items-center justify-center">
+                <img id="result-thumbnail" class="max-h-full max-w-full object-contain" alt="预览">
+            </div>
+        </div>
+
+        <!-- Stats -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <div class="text-center p-3 bg-gray-50 rounded-lg">
+                <div id="stat-frames" class="text-2xl font-bold text-primary-600">0</div>
+                <div class="text-xs text-gray-500">提取帧数</div>
+            </div>
+            <div class="text-center p-3 bg-gray-50 rounded-lg">
+                <div id="stat-duration" class="text-2xl font-bold text-primary-600">0:00</div>
+                <div class="text-xs text-gray-500">视频时长</div>
+            </div>
+            <div class="text-center p-3 bg-gray-50 rounded-lg">
+                <div id="stat-resolution" class="text-2xl font-bold text-primary-600">-</div>
+                <div class="text-xs text-gray-500">分辨率</div>
+            </div>
+            <div class="text-center p-3 bg-gray-50 rounded-lg">
+                <div id="stat-size" class="text-2xl font-bold text-primary-600">0 MB</div>
+                <div class="text-xs text-gray-500">压缩包大小</div>
+            </div>
+        </div>
+
+        <!-- Actions -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <a id="download-btn" href="#"
+               class="bg-primary-500 hover:bg-primary-600 text-white py-3 rounded-xl font-medium transition-colors flex items-center justify-center space-x-2">
+                <i class="fas fa-download"></i>
+                <span>下载 ZIP 压缩包</span>
+            </a>
+            <button type="button" id="view-frames-btn"
+                    class="border border-gray-300 hover:bg-gray-50 text-gray-700 py-3 rounded-xl font-medium transition-colors flex items-center justify-center space-x-2">
+                <i class="fas fa-images"></i>
+                <span>查看所有帧</span>
+            </button>
+        </div>
+        <button type="button" id="new-extraction-btn"
+                class="w-full mt-3 text-gray-500 hover:text-primary-600 py-2 transition-colors text-sm">
+            <i class="fas fa-plus mr-1"></i>提取新视频
+        </button>
+    </div>
+
+    <!-- Error Section -->
+    <div id="error-section" class="hidden bg-white rounded-2xl shadow-sm border border-red-200 p-6 md:p-8 slide-up">
+        <div class="text-center">
+            <div class="w-20 h-20 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <i class="fas fa-exclamation-triangle text-red-500 text-4xl"></i>
+            </div>
+            <h3 class="text-xl font-semibold text-gray-800">处理失败</h3>
+            <p id="error-message" class="text-red-600 mt-2"></p>
+            <button type="button" id="retry-btn"
+                    class="mt-6 bg-primary-500 hover:bg-primary-600 text-white px-6 py-2.5 rounded-lg font-medium transition-colors inline-flex items-center space-x-2">
+                <i class="fas fa-redo"></i>
+                <span>重新尝试</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Frame Gallery Modal -->
+    <div id="gallery-modal" class="fixed inset-0 bg-black bg-opacity-75 z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-6xl w-full max-h-[90vh] flex flex-col">
+            <div class="flex items-center justify-between p-4 border-b">
+                <h3 class="text-lg font-semibold">提取的帧预览</h3>
+                <button id="close-gallery-btn" class="text-gray-400 hover:text-gray-600 p-2">
+                    <i class="fas fa-times text-xl"></i>
+                </button>
+            </div>
+            <div id="gallery-content" class="flex-1 overflow-auto p-4">
+                <div id="gallery-grid" class="frame-gallery grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                    <!-- Frames will be inserted here -->
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
+{% endblock %}
