@@ -5,7 +5,6 @@ Ensures that if any step fails, all intermediate files are cleaned up
 import os
 import shutil
 import logging
-from contextlib import contextmanager
 from typing import List, Callable
 
 logger = logging.getLogger(__name__)
@@ -78,18 +77,30 @@ class FileTransaction:
         return False  # Re-raise the exception
 
 
-@contextmanager
-def atomic_write(filepath: str, mode: str = 'w'):
-    """
-    Write to a file atomically using a temporary file.
-    File is only created at the target path if writing completes successfully.
-    """
-    temp_path = filepath + '.tmp'
+def _atomic_replace(temp_path: str, final_path: str) -> None:
+    """Move temp file into place; remove temp file on any failure."""
     try:
-        with open(temp_path, mode) as f:
-            yield f
-        os.replace(temp_path, filepath)
+        os.replace(temp_path, final_path)
     except Exception:
         if os.path.exists(temp_path):
-            os.remove(temp_path)
+            try:
+                os.remove(temp_path)
+            except OSError as cleanup_err:
+                logger.error(f"Failed to remove temp file {temp_path}: {cleanup_err}")
         raise
+
+
+def atomic_text_write(filepath: str, text: str) -> None:
+    """Atomically write UTF-8 text via a sibling .tmp file + os.replace."""
+    temp_path = filepath + '.tmp'
+    with open(temp_path, 'w', encoding='utf-8') as f:
+        f.write(text)
+    _atomic_replace(temp_path, filepath)
+
+
+def atomic_bytes_write(filepath: str, data: bytes) -> None:
+    """Atomically write binary data via a sibling .tmp file + os.replace."""
+    temp_path = filepath + '.tmp'
+    with open(temp_path, 'wb') as f:
+        f.write(data)
+    _atomic_replace(temp_path, filepath)
