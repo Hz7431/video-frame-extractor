@@ -1,4 +1,7 @@
 # Services package
+# NOTE: video_processor / frame_selector exports are re-added by later
+# tasks (Task 8/9) once those modules no longer reference the removed
+# Config class.
 from .task_manager import TaskManager, TaskStatus
-from .video_processor import VideoProcessor
-from .frame_selector import SmartFrameSelector
+
+__all__ = ['TaskManager', 'TaskStatus']
