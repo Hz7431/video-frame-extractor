@@ -60,7 +60,10 @@ def download_archive(task_id):
 @frame_extractor_bp.route('/api/task/<task_id>/frame/<filename>', methods=['GET'])
 def get_frame(task_id, filename):
     ext, _task = _get_task_or_404(task_id)
-    validate_frame_filename(filename)
+    try:
+        validate_frame_filename(filename)
+    except ValueError:
+        abort(400)
     # Forward-slash relative path: werkzeug safe_join rejects a path that
     # already contains os.sep (backslash on Windows).
     return send_from_directory(

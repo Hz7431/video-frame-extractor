@@ -47,16 +47,24 @@ def test_success_pipeline(tmp_path, settings):
     assert result['frames']['count'] == 10
     frame_dir = os.path.join(settings.frame_folder, tid)
     files = sorted(os.listdir(frame_dir))
-    assert files[0] == 'frame_0001.jpg'
     assert 'thumb.jpg' in files
+    jpgs = [f for f in files if f != 'thumb.jpg']
+    assert len(jpgs) == 10
+    # New naming: '<video-stem>_<MMmSSs>_<NNN>.jpg'
+    assert jpgs[0].startswith('实验视频_')
+    assert jpgs[0].endswith('_001.jpg')
+    assert all(f.endswith('.jpg') for f in jpgs)
     archive = os.path.join(settings.archive_folder,
                            result['archive']['filename'])
     assert os.path.exists(archive)
     with zipfile.ZipFile(archive) as zf:
         names = zf.namelist()
         assert 'metadata.json' in names
+        zipped = [n for n in names if n.endswith('.jpg')]
+        assert zipped == jpgs
         meta = json.loads(zf.read('metadata.json'))
         assert meta['frames_extracted'] == 10
+        assert meta['frame_files'] == result['frames']['files']
         assert meta['selection_mode'] in ('stable', 'sweep', 'mixed', 'uniform')
     # upload temp dir removed after success
     assert not os.path.exists(os.path.join(settings.upload_folder, tid))

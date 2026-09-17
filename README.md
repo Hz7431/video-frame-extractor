@@ -110,7 +110,7 @@ video-frame-extractor/
 │   ├── frames/                  # 提取的帧 + 缩略图（按任务 id 分目录）
 │   ├── archives/                # ZIP 压缩包
 │   └── tasks/                   # 任务状态 JSON（持久化）
-├── tests/                       # pytest 测试（68 个用例）
+├── tests/                       # pytest 测试（87 个用例）
 ├── conftest.py                  # 共享合成视频夹具
 ├── requirements.txt
 ├── run.py                       # 启动脚本
@@ -158,7 +158,15 @@ video-frame-extractor/
 
 ## 📦 下载内容
 
-ZIP 内含：`frame_0001.jpg ... frame_00NN.jpg` + `metadata.json`（源视频名/时长/分辨率/fps/总帧数、提取帧数、各帧时间戳、selection_mode、warnings）。
+ZIP 内含按时间顺序命名的图片 + `metadata.json`。
+
+**图片命名规则**：`<视频名前缀>_<视频时间戳>_<序号>.jpg`。例如视频 `比色皿实验.mp4` 的第 7 帧位于 1 分 23 秒，导出为 `比色皿实验_01m23s_007.jpg`。
+
+- **视频名前缀**：上传视频的文件名（去扩展名），自动把 Windows 非法字符（`\ / : * ? " < > |`）与空白替换为下划线，中文保留，最长 60 字符；
+- **视频时间戳**：该帧在视频中的位置，格式 `MMmSSs`（超过 1 小时为 `HHhMMmSSs`；冒号在 Windows 文件名中非法，故以字母分隔）；
+- **序号**：3 位零填充（`001` 起），保证同一秒内多帧也不重名。
+
+`metadata.json` 含：源视频名、时长、分辨率、fps、总帧数、提取帧数、各帧文件名（`frame_files`）、各帧时间戳（`frame_timestamps`）、selection_mode、warnings。
 
 ## ⚙️ 配置项
 
@@ -194,7 +202,7 @@ ZIP 内含：`frame_0001.jpg ... frame_00NN.jpg` + `metadata.json`（源视频�
 ## 🧪 测试
 
 ```bash
-python -m pytest -v        # 68 个用例：单元（校验/事务/状态机/选帧）+ API + 端到端
+python -m pytest -v        # 87 个用例：单元（校验/事务/状态机/选帧）+ API + 端到端
 ```
 
 端到端覆盖：稳定段视频只选稳定帧、扫拍视频 sweep 模式、API 取消清理全部目录、模拟重启恢复（中断任务标记失败 + 孤儿清理 + 已完成任务保留）、ZIP 内容校验。

@@ -27,7 +27,8 @@ document.addEventListener('DOMContentLoaded', () => {
         uploadPercent: $('upload-percent'),
         warningsBox: $('result-warnings'), warningList: $('result-warning-list'),
         galleryModal: $('gallery-modal'), closeGalleryBtn: $('close-gallery-btn'),
-        galleryGrid: $('gallery-grid'),
+        galleryGrid: $('gallery-grid'), galleryTitle: $('gallery-title'),
+        galleryCount: $('gallery-count'), galleryContent: $('gallery-content'),
     };
 
     let selectedFile = null;
@@ -261,20 +262,27 @@ document.addEventListener('DOMContentLoaded', () => {
         els.galleryGrid.innerHTML =
             '<div class="col-span-full text-center py-8"><div class="spinner w-8 h-8 mx-auto mb-2"></div>加载中...</div>';
         els.galleryModal.classList.remove('hidden');
+        els.galleryContent.scrollTop = 0;
         try {
             const data = await apiFetch(`/api/task/${currentResult.task_id}/frames`);
             els.galleryGrid.innerHTML = '';
+            els.galleryTitle.textContent = `提取的帧预览（共 ${data.count} 张）`;
+            els.galleryCount.textContent = data.count;
             data.files.forEach((name, i) => {
+                const src = apiUrl(`/api/task/${currentResult.task_id}/frame/${encodeURIComponent(name)}`);
                 const div = document.createElement('div');
-                div.className = 'relative group rounded-lg overflow-hidden bg-gray-100 aspect-video';
+                div.className = 'relative group rounded-lg overflow-hidden bg-neutral-900 aspect-video cursor-zoom-in';
+                div.title = name;
                 div.innerHTML = `
-                    <img src="${apiUrl(`/api/task/${currentResult.task_id}/frame/${name}`)}"
-                         class="w-full h-full object-cover" loading="lazy" alt="frame">
-                    <div class="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-40 flex items-center justify-center">
-                        <span class="opacity-0 group-hover:opacity-100 text-white text-sm">#${i + 1} · ${formatDuration(data.timestamps[i])}</span>
+                    <img src="${src}" class="w-full h-full object-contain" loading="lazy" alt="frame">
+                    <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2 py-1 flex items-center justify-between">
+                        <span class="text-white text-xs">#${i + 1}</span>
+                        <span class="text-white text-xs">${formatDuration(data.timestamps[i])}</span>
+                    </div>
+                    <div class="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-30 flex items-center justify-center">
+                        <i class="fas fa-search-plus text-white opacity-0 group-hover:opacity-100 text-xl"></i>
                     </div>`;
-                div.addEventListener('click', () =>
-                    window.open(apiUrl(`/api/task/${currentResult.task_id}/frame/${name}`), '_blank'));
+                div.addEventListener('click', () => window.open(src, '_blank'));
                 els.galleryGrid.appendChild(div);
             });
         } catch (_) {

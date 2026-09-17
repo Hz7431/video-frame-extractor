@@ -154,6 +154,7 @@ document.addEventListener('DOMContentLoaded', () => {
     async function openTaskDetail(taskId) {
         currentDetailTaskId = taskId;
         detailModal.classList.remove('hidden');
+        detailContent.scrollTop = 0;
         detailContent.innerHTML = `
             <div class="text-center py-8">
                 <div class="spinner w-8 h-8 mx-auto mb-2"></div>
@@ -208,17 +209,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
         frames.files.forEach((filename, index) => {
             const timestamp = frames.timestamps[index] || 0;
+            const src = apiUrl(`/api/task/${currentDetailTaskId}/frame/${encodeURIComponent(filename)}`);
             html += `
-                <a href="${apiUrl(`/api/task/${currentDetailTaskId}/frame/${filename}`)}" target="_blank"
-                   class="relative rounded-lg overflow-hidden bg-gray-100 aspect-video group block">
-                    <img src="${apiUrl(`/api/task/${currentDetailTaskId}/frame/${filename}`)}"
+                <a href="${src}" target="_blank" title="${filename}"
+                   class="relative rounded-lg overflow-hidden bg-neutral-900 aspect-video group block cursor-zoom-in">
+                    <img src="${src}"
                          alt="Frame ${index + 1}"
-                         class="w-full h-full object-cover"
+                         class="w-full h-full object-contain"
                          loading="lazy">
-                    <div class="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-50 transition-all flex items-center justify-center">
-                        <span class="opacity-0 group-hover:opacity-100 text-white text-xs font-medium transition-opacity">
-                            ${formatDuration(timestamp)}
-                        </span>
+                    <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2 py-1 flex items-center justify-between">
+                        <span class="text-white text-xs">#${index + 1}</span>
+                        <span class="text-white text-xs">${formatDuration(timestamp)}</span>
                     </div>
                 </a>
             `;

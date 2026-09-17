@@ -24,6 +24,7 @@ from ..utils.exceptions import (
     VideoCorruptError, FrameExtractionError, InsufficientFramesError,
 )
 from ..utils.transaction import FileTransaction
+from ..utils.validation import build_frame_filename, safe_video_stem
 from .task_manager import TaskManager, TaskStatus
 from .frame_selector import SmartFrameSelector
 
@@ -177,6 +178,9 @@ class VideoProcessor:
             if total <= 0 or width <= 0 or height <= 0:
                 raise VideoCorruptError('视频元数据异常（帧数或分辨率为 0）')
             duration = total / fps
+            # Prefix for exported frame names: the ORIGINAL uploaded
+            # filename (may contain CJK), not the sanitised stored name.
+            video_stem = safe_video_stem(tm.get_task(task_id)['video_filename'])
             tm.update_progress(task_id, 8, '分析视频画面...', TaskStatus.ANALYZING,
                                total_frames_in_video=total, force=True)
 
@@ -238,7 +242,8 @@ class VideoProcessor:
                     if not ok:
                         raise FrameExtractionError(f'第 {idx} 帧解码失败')
                     frame = self._apply_orientation(frame, orientation)
-                    name = f'frame_{len(saved) + 1:04d}.jpg'
+                    name = build_frame_filename(
+                        video_stem, len(saved) + 1, by_idx[idx].timestamp)
                     path = os.path.join(frame_dir, name)
                     if not self._write_jpeg(path, frame, s.frame_quality) \
                             or not os.path.exists(path) \
@@ -286,6 +291,8 @@ class VideoProcessor:
                 'selection_mode': selection.mode,
                 'warnings': selection.warnings,
                 'frame_timestamps': timestamps,
+                'frame_files': saved,
+                'filename_pattern': '<视频名前缀>_<视频时间戳MMmSSs>_<序号NNN>.jpg',
             }
             with zipfile.ZipFile(tmp_archive, 'w', zipfile.ZIP_DEFLATED) as zf:
                 for name in saved:
