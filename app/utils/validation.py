@@ -37,16 +37,20 @@ def clamp_frame_count(value: Any, settings: Settings) -> int:
     return max(settings.min_frames, min(settings.max_frames, n))
 
 
+_EXT_RE = re.compile(r'\.([A-Za-z0-9]{1,10})$')
+
+
 def safe_source_filename(original: str, fallback: str = 'video') -> str:
     """Return '<safe-stem>.<ext>'; never empty, never traversing.
 
     secure_filename() strips non-ASCII characters, so the original
-    extension is captured first and re-attached when the sanitised
-    stem loses it (e.g. '比色皿实验.mp4' -> 'mp4.mp4').
+    extension is captured first (via regex, not splitext: a stem of
+    only dots is not an extension on Windows) and re-attached when the
+    sanitised stem loses it (e.g. '比色皿实验.mp4' -> 'mp4.mp4').
     """
     original = original or ''
-    _, orig_ext = os.path.splitext(original)
-    orig_ext = orig_ext.lower()
+    m = _EXT_RE.search(original)
+    orig_ext = ('.' + m.group(1).lower()) if m else ''
     cleaned = secure_filename(original)
     stem, ext = os.path.splitext(cleaned)
     ext = ext.lower()
