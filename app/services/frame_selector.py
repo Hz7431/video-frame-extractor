@@ -112,3 +112,57 @@ class SmartFrameSelector:
             norm_contrast = (c.contrast - c_min) / (c_max - c_min + 1e-6)
             exposure = 1.0 - abs(c.brightness - 128) / 255.0
             c.quality = 0.6 * norm_blur + 0.25 * norm_contrast + 0.15 * exposure
+
+    def fill_pairwise_similarity(self, cands):
+        """Populate sim_prev: SSIM against the previous candidate."""
+        if not cands:
+            return
+        cands[0].sim_prev = 1.0
+        for i in range(1, len(cands)):
+            cands[i].sim_prev = structural_similarity(
+                cands[i - 1].gray_small, cands[i].gray_small)
+
+    def stable_segments(self, cands):
+        """Return inclusive [start, end] index ranges of stable runs."""
+        w = self.settings.stable_window
+        if len(cands) < w:
+            return []
+        threshold = self.settings.stability_threshold
+        runs = []
+        start = 0
+        for i in range(1, len(cands)):
+            if cands[i].sim_prev < threshold:
+                if i - start >= w:
+                    runs.append((start, i - 1))
+                start = i
+        if len(cands) - start >= w:
+            runs.append((start, len(cands) - 1))
+        # Trim one candidate from each edge so transition-adjacent
+        # frames can never be selected.
+        trimmed = []
+        for s, e in runs:
+            if e - s + 1 >= w + 2:
+                trimmed.append((s + 1, e - 1))
+            else:
+                trimmed.append((s, e))
+        return trimmed
+
+    def consistency_filter(self, cands, gate_floor=0.55):
+        """Keep frames similar to the segment medoid (self-calibrated)."""
+        if len(cands) <= 2:
+            return list(cands)
+        n = len(cands)
+        sims = np.ones((n, n))
+        for i in range(n):
+            for j in range(i + 1, n):
+                s = structural_similarity(cands[i].gray_small,
+                                          cands[j].gray_small)
+                sims[i, j] = sims[j, i] = s
+        medoid = int(np.argmax(sims.sum(axis=1)))
+        ref = sims[:, medoid]
+        median = float(np.median(ref))
+        mad = float(np.median(np.abs(ref - median)))
+        gate = max(gate_floor, median - 2 * 1.4826 * mad)
+        kept = [cands[i] for i in range(n) if ref[i] >= gate]
+        logger.info(f'Consistency gate {gate:.3f}: {len(kept)}/{n} kept')
+        return kept if kept else [cands[medoid]]
