@@ -38,3 +38,7 @@ class TaskNotFoundError(VideoProcessingError):
 class FileCleanupError(VideoProcessingError):
     """Error during file cleanup"""
     pass
+
+
+class TaskCancelled(Exception):
+    """Internal control-flow signal raised at cancel checkpoints."""
