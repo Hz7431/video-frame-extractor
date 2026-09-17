@@ -31,6 +31,14 @@ def make_video(path, frames=120, size=(640, 480), fps=30, pattern='segments'):
         else:  # 'pan': dish moves every frame, never static
             draw_dish(img, 60 + int(i * (size[0] - 120) / max(1, frames - 1)),
                       (40, 90, 200))
+            # Full-width moving occluder + changing frame label keep
+            # adjacent-frame similarity below the stability threshold
+            # (SSIM is translation-insensitive on flat scenes, a small
+            # strip is not enough).
+            y0 = (i * 37) % max(1, size[1] - 70)
+            cv2.rectangle(img, (0, y0), (size[0], y0 + 70), (120, 100, 90), -1)
+            cv2.putText(img, str(i), (size[0] // 4, size[1] - 30),
+                        cv2.FONT_HERSHEY_SIMPLEX, 3, (0, 0, 0), 8)
         w.write(img)
     w.release()
     return path
