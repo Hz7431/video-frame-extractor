@@ -1,0 +1,100 @@
+import os
+import json
+import time
+import zipfile
+
+from conftest import make_video
+from app.services.task_manager import TaskManager, TaskStatus
+from app.services.video_processor import VideoProcessor
+from app.utils.validation import validate_task_id
+
+
+def start_task(settings, video_path, n=10, smart=True):
+    tm = TaskManager(settings)
+    vp = VideoProcessor(settings, tm)
+    tid = tm.create_task('实验视频.mp4', n)
+    upload_dir = os.path.join(settings.upload_folder, tid)
+    os.makedirs(upload_dir, exist_ok=True)
+    upload_path = os.path.join(upload_dir, 'source.mp4')
+    import shutil
+    shutil.copy(video_path, upload_path)
+    vp.start_processing(tid, upload_path, n, smart)
+    return tm, vp, tid
+
+
+def test_success_pipeline(tmp_path, settings):
+    video = make_video(str(tmp_path / 'a.mp4'))
+    tm, vp, tid = start_task(settings, video, 10)
+    vp.wait_task(tid, 60)
+    task = tm.get_task(tid)
+    assert task['status'] == TaskStatus.COMPLETED, task['error']
+    result = task['result']
+    assert result['frames']['count'] == 10
+    frame_dir = os.path.join(settings.frame_folder, tid)
+    files = sorted(os.listdir(frame_dir))
+    assert files[0] == 'frame_0001.jpg'
+    assert 'thumb.jpg' in files
+    archive = os.path.join(settings.archive_folder,
+                           result['archive']['filename'])
+    assert os.path.exists(archive)
+    with zipfile.ZipFile(archive) as zf:
+        names = zf.namelist()
+        assert 'metadata.json' in names
+        meta = json.loads(zf.read('metadata.json'))
+        assert meta['frames_extracted'] == 10
+        assert meta['selection_mode'] in ('stable', 'sweep', 'mixed', 'uniform')
+    # upload temp dir removed after success
+    assert not os.path.exists(os.path.join(settings.upload_folder, tid))
+
+
+def test_non_smart_uniform(tmp_path, settings):
+    video = make_video(str(tmp_path / 'b.mp4'), frames=90)
+    tm, vp, tid = start_task(settings, video, 9, smart=False)
+    vp.wait_task(tid, 60)
+    assert tm.get_task(tid)['status'] == TaskStatus.COMPLETED
+    assert tm.get_task(tid)['result']['frames']['count'] == 9
+
+
+def test_corrupt_video_fails_and_cleans(tmp_path, settings):
+    tm = TaskManager(settings)
+    vp = VideoProcessor(settings, tm)
+    tid = tm.create_task('bad.mp4', 10)
+    upload_dir = os.path.join(settings.upload_folder, tid)
+    os.makedirs(upload_dir)
+    bad = os.path.join(upload_dir, 'source.mp4')
+    with open(bad, 'wb') as f:
+        f.write(b'not a video at all')
+    vp.start_processing(tid, bad, 10)
+    vp.wait_task(tid, 60)
+    task = tm.get_task(tid)
+    assert task['status'] == TaskStatus.FAILED
+    assert task['error']
+    assert not os.path.exists(os.path.join(settings.frame_folder, tid))
+    assert not os.path.exists(os.path.join(settings.video_folder, tid))
+    assert not os.path.exists(upload_dir)
+
+
+def test_cancel_rolls_back(tmp_path, settings):
+    # Long enough to still be processing when cancel is requested.
+    video = make_video(str(tmp_path / 'long.mp4'), frames=400,
+                       size=(1280, 720))
+    tm = TaskManager(settings)
+    vp = VideoProcessor(settings, tm)
+    tid = tm.create_task('long.mp4', 50)
+    upload_dir = os.path.join(settings.upload_folder, tid)
+    os.makedirs(upload_dir)
+    import shutil
+    upload_path = os.path.join(upload_dir, 'source.mp4')
+    shutil.copy(video, upload_path)
+    vp.start_processing(tid, upload_path, 50)
+
+    deadline = time.time() + 10
+    while tm.get_task(tid)['status'] == TaskStatus.PENDING and time.time() < deadline:
+        time.sleep(0.02)
+    assert vp.request_cancel(tid) is True
+    vp.wait_task(tid, 60)
+    task = tm.get_task(tid)
+    assert task['status'] == TaskStatus.CANCELLED
+    assert not os.path.exists(os.path.join(settings.frame_folder, tid))
+    assert not os.path.exists(upload_dir)
+    validate_task_id(tid)

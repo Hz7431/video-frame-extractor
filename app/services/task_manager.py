@@ -44,6 +44,7 @@ INTERRUPTED_STATUSES = frozenset({
 class TaskManager:
     def __init__(self, settings: Settings):
         self.settings = settings
+        settings.init_folders()  # idempotent; services must work standalone
         self._lock = threading.RLock()
         self._tasks = {}  # type: Dict[str, Dict[str, Any]]
         self._last_save = {}  # type: Dict[str, float]

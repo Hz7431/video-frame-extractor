@@ -53,27 +53,29 @@ class SelectionResult:
 
 def structural_similarity(a: np.ndarray, b: np.ndarray) -> float:
     """
-    SSIM on two equal-size uint8 grayscale images using an 11x11 Gaussian
-    window (OpenCV-only implementation, replaces scikit-image).
+    SSIM on two equal-size uint8 grayscale images using an 11x11 window
+    (OpenCV-only implementation, replaces scikit-image).
+
+    Uses separable box statistics (cv2.boxFilter) in float32: O(W*H) per
+    pair instead of a naive correlation, so the O(n^2) per-segment gates
+    stay fast even for ~600 candidates.  Values are within a few percent of
+    the Gaussian-window SSIM and thresholds are calibrated against them.
     """
     if a.shape != b.shape:
         raise ValueError('SSIM inputs must have the same shape')
-    x = a.astype(np.float64)
-    y = b.astype(np.float64)
+    x = a.astype(np.float32)
+    y = b.astype(np.float32)
     c1 = (0.01 * 255) ** 2
     c2 = (0.03 * 255) ** 2
-    kernel = cv2.getGaussianKernel(11, 1.5)
-    window = kernel @ kernel.T
-
-    mu_x = cv2.filter2D(x, -1, window)[5:-5, 5:-5]
-    mu_y = cv2.filter2D(y, -1, window)[5:-5, 5:-5]
+    win = (11, 11)
+    mu_x = cv2.boxFilter(x, -1, win)[5:-5, 5:-5]
+    mu_y = cv2.boxFilter(y, -1, win)[5:-5, 5:-5]
     mu_x2 = mu_x ** 2
     mu_y2 = mu_y ** 2
     mu_xy = mu_x * mu_y
-    sigma_x2 = cv2.filter2D(x * x, -1, window)[5:-5, 5:-5] - mu_x2
-    sigma_y2 = cv2.filter2D(y * y, -1, window)[5:-5, 5:-5] - mu_y2
-    sigma_xy = cv2.filter2D(x * y, -1, window)[5:-5, 5:-5] - mu_xy
-
+    sigma_x2 = cv2.boxFilter(x * x, -1, win)[5:-5, 5:-5] - mu_x2
+    sigma_y2 = cv2.boxFilter(y * y, -1, win)[5:-5, 5:-5] - mu_y2
+    sigma_xy = cv2.boxFilter(x * y, -1, win)[5:-5, 5:-5] - mu_xy
     map_ = ((2 * mu_xy + c1) * (2 * sigma_xy + c2)) / \
            ((mu_x2 + mu_y2 + c1) * (sigma_x2 + sigma_y2 + c2))
     return float(max(0.0, min(1.0, map_.mean())))
@@ -358,21 +360,24 @@ class SmartFrameSelector:
         return trimmed
 
     def consistency_filter(self, cands, gate_floor=0.55):
-        """Keep frames similar to the segment medoid (self-calibrated)."""
+        """Keep frames similar to the segment medoid (self-calibrated).
+
+        Medoid is approximated by the frame with minimum L1 distance to the
+        per-pixel mean of the segment (O(n*W*H), no O(n^2) SSIM matrix);
+        the gate then compares every frame to that medoid in O(n) SSIM.
+        """
         if len(cands) <= 2:
             return list(cands)
         n = len(cands)
-        sims = np.ones((n, n))
-        for i in range(n):
-            for j in range(i + 1, n):
-                s = structural_similarity(cands[i].gray_small,
-                                          cands[j].gray_small)
-                sims[i, j] = sims[j, i] = s
-        medoid = int(np.argmax(sims.sum(axis=1)))
-        ref = sims[:, medoid]
+        mean_img = np.mean(np.stack([c.gray_small for c in cands]), axis=0)
+        medoid_i = min(range(n), key=lambda i: int(
+            np.abs(cands[i].gray_small.astype(np.int16) - mean_img).sum()))
+        medoid = cands[medoid_i]
+        ref = np.array([structural_similarity(medoid.gray_small, c.gray_small)
+                        for c in cands])
         median = float(np.median(ref))
         mad = float(np.median(np.abs(ref - median)))
         gate = max(gate_floor, median - 2 * 1.4826 * mad)
         kept = [cands[i] for i in range(n) if ref[i] >= gate]
         logger.info(f'Consistency gate {gate:.3f}: {len(kept)}/{n} kept')
-        return kept if kept else [cands[medoid]]
+        return kept if kept else [medoid]
