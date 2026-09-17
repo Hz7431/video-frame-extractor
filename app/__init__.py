@@ -11,10 +11,12 @@ To integrate into an existing Flask app:
 import os
 import logging
 from flask import Flask
-from .config import Config
 
 
 def create_app(config_override=None):
+    # TODO: this legacy factory is rewritten to use Settings in a later task.
+    from .config import Config
+
     """
     Application factory pattern for flexible deployment.
 
