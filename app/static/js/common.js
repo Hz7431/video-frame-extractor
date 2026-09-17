@@ -2,6 +2,13 @@
  * Common utilities for Video Frame Extractor
  */
 
+// Resolve an API path under the (possibly prefixed) blueprint root.
+function apiUrl(path) {
+    const base = (window.FE_CONFIG && window.FE_CONFIG.base) || '/';
+    return base.replace(/\/$/, '') + (path.startsWith('/') ? path : '/' + path);
+}
+window.apiUrl = apiUrl;
+
 // Toast notification system
 const Toast = {
     show(message, type = 'info', duration = 4000) {
@@ -95,7 +102,7 @@ function formatDate(isoString) {
 // API helper with error handling
 async function apiFetch(url, options = {}) {
     try {
-        const response = await fetch(url, {
+        const response = await fetch(apiUrl(url), {
             ...options,
             headers: {
                 'X-Requested-With': 'XMLHttpRequest',

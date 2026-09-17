@@ -1,372 +1,298 @@
 /**
- * Main page JavaScript - Upload and processing functionality
+ * Main page: XHR upload with real progress, resumable polling, warnings.
  */
+const ACTIVE_TASK_KEY = 'vfe.activeTask';
 
 document.addEventListener('DOMContentLoaded', () => {
-    // DOM Elements
-    const uploadZone = document.getElementById('upload-zone');
-    const videoInput = document.getElementById('video-input');
-    const uploadEmpty = document.getElementById('upload-empty');
-    const fileSelected = document.getElementById('file-selected');
-    const selectFileBtn = document.getElementById('select-file-btn');
-    const changeFileBtn = document.getElementById('change-file-btn');
-    const settingsPanel = document.getElementById('settings-panel');
-    const selectedFilename = document.getElementById('selected-filename');
-    const selectedFilesize = document.getElementById('selected-filesize');
-    const frameCountSlider = document.getElementById('frame-count-slider');
-    const frameCountInput = document.getElementById('frame-count-input');
-    const smartSelection = document.getElementById('smart-selection');
-    const startProcessingBtn = document.getElementById('start-processing-btn');
-    const cancelProcessingBtn = document.getElementById('cancel-processing-btn');
+    const $ = (id) => document.getElementById(id);
+    const els = {
+        uploadZone: $('upload-zone'), videoInput: $('video-input'),
+        uploadEmpty: $('upload-empty'), fileSelected: $('file-selected'),
+        selectFileBtn: $('select-file-btn'), changeFileBtn: $('change-file-btn'),
+        settingsPanel: $('settings-panel'), selectedFilename: $('selected-filename'),
+        selectedFilesize: $('selected-filesize'),
+        frameCountSlider: $('frame-count-slider'), frameCountInput: $('frame-count-input'),
+        smartSelection: $('smart-selection'), startBtn: $('start-processing-btn'),
+        cancelBtn: $('cancel-processing-btn'),
+        uploadSection: $('upload-section'), processingSection: $('processing-section'),
+        resultSection: $('result-section'), errorSection: $('error-section'),
+        progressBar: $('progress-bar'), progressPercent: $('progress-percent'),
+        progressEta: $('progress-eta'), processingTitle: $('processing-title'),
+        processingStatus: $('processing-status'), framesExtracted: $('frames-extracted'),
+        videoInfo: $('video-info'), errorMessage: $('error-message'),
+        retryBtn: $('retry-btn'), newExtractionBtn: $('new-extraction-btn'),
+        downloadBtn: $('download-btn'), viewFramesBtn: $('view-frames-btn'),
+        resultThumbnail: $('result-thumbnail'), resultSummary: $('result-summary'),
+        uploadProgress: $('upload-progress'), uploadBar: $('upload-bar'),
+        uploadPercent: $('upload-percent'),
+        warningsBox: $('result-warnings'), warningList: $('result-warning-list'),
+        galleryModal: $('gallery-modal'), closeGalleryBtn: $('close-gallery-btn'),
+        galleryGrid: $('gallery-grid'),
+    };
 
-    const uploadSection = document.getElementById('upload-section');
-    const processingSection = document.getElementById('processing-section');
-    const resultSection = document.getElementById('result-section');
-    const errorSection = document.getElementById('error-section');
-
-    const progressBar = document.getElementById('progress-bar');
-    const progressPercent = document.getElementById('progress-percent');
-    const progressEta = document.getElementById('progress-eta');
-    const processingTitle = document.getElementById('processing-title');
-    const processingStatus = document.getElementById('processing-status');
-    const framesExtracted = document.getElementById('frames-extracted');
-    const videoInfo = document.getElementById('video-info');
-
-    const errorMessage = document.getElementById('error-message');
-    const retryBtn = document.getElementById('retry-btn');
-
-    const newExtractionBtn = document.getElementById('new-extraction-btn');
-    const downloadBtn = document.getElementById('download-btn');
-    const viewFramesBtn = document.getElementById('view-frames-btn');
-    const resultThumbnail = document.getElementById('result-thumbnail');
-    const resultSummary = document.getElementById('result-summary');
-
-    const galleryModal = document.getElementById('gallery-modal');
-    const closeGalleryBtn = document.getElementById('close-gallery-btn');
-    const galleryGrid = document.getElementById('gallery-grid');
-
-    // State
     let selectedFile = null;
-    let currentTaskId = null;
-    let pollInterval = null;
-    let currentTaskResult = null;
+    let currentTaskId = localStorage.getItem(ACTIVE_TASK_KEY);
+    let pollTimer = null;
+    let currentResult = null;
+    let xhr = null;
 
-    // Sync slider and number input
-    frameCountSlider.addEventListener('input', () => {
-        frameCountInput.value = frameCountSlider.value;
+    // ---- frame count sync ----
+    els.frameCountSlider.addEventListener('input', () => {
+        els.frameCountInput.value = els.frameCountSlider.value;
     });
-    frameCountInput.addEventListener('input', () => {
-        let val = parseInt(frameCountInput.value) || 20;
-        val = Math.max(1, Math.min(500, val));
-        frameCountSlider.value = Math.min(100, val);
+    els.frameCountInput.addEventListener('input', () => {
+        let v = parseInt(els.frameCountInput.value) || 20;
+        v = Math.max(1, Math.min(500, v));
+        els.frameCountSlider.value = Math.min(100, v);
     });
 
-    // File selection
-    selectFileBtn.addEventListener('click', () => videoInput.click());
-    uploadZone.addEventListener('click', (e) => {
-        if (e.target === uploadZone || uploadZone.contains(e.target) && !fileSelected.classList.contains('hidden')) {
-            if (fileSelected.classList.contains('hidden')) {
-                videoInput.click();
-            }
-        }
-    });
-    changeFileBtn.addEventListener('click', (e) => {
+    // ---- file picking / drag-drop ----
+    els.selectFileBtn.addEventListener('click', () => els.videoInput.click());
+    els.changeFileBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        videoInput.click();
+        els.videoInput.click();
     });
-
-    videoInput.addEventListener('change', (e) => {
-        if (e.target.files && e.target.files.length > 0) {
-            handleFileSelect(e.target.files[0]);
-        }
+    els.uploadZone.addEventListener('click', () => {
+        if (els.fileSelected.classList.contains('hidden')) els.videoInput.click();
     });
-
-    // Drag and drop
-    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(event => {
-        uploadZone.addEventListener(event, preventDefaults, false);
+    els.videoInput.addEventListener('change', (e) => {
+        if (e.target.files.length) handleFile(e.target.files[0]);
     });
-
-    function preventDefaults(e) {
-        e.preventDefault();
-        e.stopPropagation();
-    }
-
-    ['dragenter', 'dragover'].forEach(event => {
-        uploadZone.addEventListener(event, () => uploadZone.classList.add('drag-over'));
-    });
-
-    ['dragleave', 'drop'].forEach(event => {
-        uploadZone.addEventListener(event, () => uploadZone.classList.remove('drag-over'));
-    });
-
-    uploadZone.addEventListener('drop', (e) => {
-        const dt = e.dataTransfer;
-        if (dt.files && dt.files.length > 0) {
-            const file = dt.files[0];
-            if (file.type.startsWith('video/')) {
-                handleFileSelect(file);
+    ['dragenter', 'dragover', 'dragleave', 'drop'].forEach((ev) => {
+        els.uploadZone.addEventListener(ev, (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (ev === 'dragenter' || ev === 'dragover') {
+                els.uploadZone.classList.add('drag-over');
             } else {
-                Toast.error('请上传视频文件');
+                els.uploadZone.classList.remove('drag-over');
+                if (ev === 'drop' && e.dataTransfer.files.length) {
+                    const f = e.dataTransfer.files[0];
+                    if (f.type.startsWith('video/')) handleFile(f);
+                    else Toast.error('请上传视频文件');
+                }
             }
-        }
+        });
     });
 
-    function handleFileSelect(file) {
-        // Validate file type
-        const allowedExtensions = ['mp4', 'avi', 'mov', 'mkv', 'webm', 'flv', 'wmv'];
+    function handleFile(file) {
+        const allowed = ['mp4', 'avi', 'mov', 'mkv', 'webm', 'flv', 'wmv'];
         const ext = file.name.split('.').pop().toLowerCase();
-        if (!allowedExtensions.includes(ext) && !file.type.startsWith('video/')) {
-            Toast.error(`不支持的文件格式，支持: ${allowedExtensions.join(', ')}`);
+        if (!allowed.includes(ext) && !file.type.startsWith('video/')) {
+            Toast.error('不支持的文件格式');
             return;
         }
-
-        // Validate size (500MB)
         if (file.size > 500 * 1024 * 1024) {
             Toast.error('文件大小不能超过 500MB');
             return;
         }
-
         selectedFile = file;
-        selectedFilename.textContent = file.name;
-        selectedFilesize.textContent = formatFileSize(file.size);
-        uploadEmpty.classList.add('hidden');
-        fileSelected.classList.remove('hidden');
-        settingsPanel.classList.remove('hidden');
+        els.selectedFilename.textContent = file.name;
+        els.selectedFilesize.textContent = formatFileSize(file.size);
+        els.uploadEmpty.classList.add('hidden');
+        els.fileSelected.classList.remove('hidden');
+        els.settingsPanel.classList.remove('hidden');
     }
 
-    // Start processing
-    startProcessingBtn.addEventListener('click', startProcessing);
-
-    async function startProcessing() {
+    // ---- upload via XHR (real progress) ----
+    els.startBtn.addEventListener('click', () => {
         if (!selectedFile) return;
-
-        const formData = new FormData();
-        formData.append('video', selectedFile);
-        formData.append('frame_count', frameCountInput.value);
-        formData.append('smart_selection', smartSelection.checked ? 'true' : 'false');
-
-        // Show processing UI
         showSection('processing');
         resetProgress();
+        els.uploadProgress.classList.remove('hidden');
 
-        try {
-            startProcessingBtn.disabled = true;
-            const response = await fetch('/api/upload', {
-                method: 'POST',
-                body: formData
-            });
+        const form = new FormData();
+        form.append('video', selectedFile);
+        form.append('frame_count', els.frameCountInput.value);
+        form.append('smart_selection', els.smartSelection.checked ? 'true' : 'false');
 
-            const data = await response.json();
-
-            if (!response.ok) {
-                throw new Error(data.error || '上传失败');
+        xhr = new XMLHttpRequest();
+        xhr.open('POST', apiUrl('/api/upload'));
+        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+        xhr.upload.onprogress = (e) => {
+            if (!e.lengthComputable) return;
+            const pct = Math.round(e.loaded / e.total * 100);
+            els.uploadBar.style.width = pct + '%';
+            els.uploadPercent.textContent = pct + '%';
+            els.processingStatus.textContent = '正在上传视频...';
+        };
+        xhr.onload = () => {
+            let data = {};
+            try { data = JSON.parse(xhr.responseText); } catch (_) { /* */ }
+            if (xhr.status === 202) {
+                currentTaskId = data.task_id;
+                localStorage.setItem(ACTIVE_TASK_KEY, currentTaskId);
+                els.uploadProgress.classList.add('hidden');
+                startPolling();
+            } else {
+                showError(data.error || '上传失败，请重试');
             }
+        };
+        xhr.onerror = () => showError('网络错误，上传中断，请重试');
+        xhr.send(form);
+    });
 
-            currentTaskId = data.task_id;
-            startPolling();
-
-        } catch (error) {
-            showError(error.message);
-        } finally {
-            startProcessingBtn.disabled = false;
+    els.cancelBtn.addEventListener('click', async () => {
+        if (!await confirmAction('确定取消处理吗？已上传和已处理的内容都会被清除。')) return;
+        if (xhr && xhr.readyState !== 4) {
+            xhr.abort();
+            showError('上传已取消');
+            return;
         }
-    }
-
-    // Cancel processing
-    cancelProcessingBtn.addEventListener('click', async () => {
-        if (!currentTaskId) return;
-        if (!await confirmAction('确定要取消处理吗？已处理的部分将被丢弃。')) return;
-
-        try {
-            await apiFetch(`/api/task/${currentTaskId}/cancel`, { method: 'POST' });
-            stopPolling();
-            showError('处理已取消');
-            cancelProcessingBtn.disabled = true;
-        } catch (e) {
-            // Error already shown by apiFetch
+        if (currentTaskId) {
+            try {
+                await apiFetch(`/api/task/${currentTaskId}/cancel`, {method: 'POST'});
+            } catch (_) { /* shown already */ }
         }
     });
 
-    // Progress polling
+    // ---- polling with backoff ----
     function startPolling() {
         stopPolling();
-        pollProgress();
-        pollInterval = setInterval(pollProgress, 1000);
-    }
-
-    function stopPolling() {
-        if (pollInterval) {
-            clearInterval(pollInterval);
-            pollInterval = null;
-        }
-    }
-
-    async function pollProgress() {
-        if (!currentTaskId) return;
-
-        try {
-            const task = await apiFetch(`/api/task/${currentTaskId}`);
-            updateProgress(task);
-
-            if (task.status === 'completed') {
-                stopPolling();
-                showResult(task);
-            } else if (task.status === 'failed') {
-                stopPolling();
-                showError(task.error || '处理失败，请重试');
-            } else if (task.status === 'cancelled') {
-                stopPolling();
-                showError('任务已取消');
+        let staleTicks = 0;
+        const tick = async () => {
+            if (!currentTaskId) return;
+            try {
+                const task = await apiFetch(`/api/task/${currentTaskId}`);
+                staleTicks = 0;
+                renderProgress(task);
+                if (task.status === 'completed') return finishPolling(() => showResult(task));
+                if (task.status === 'failed') return finishPolling(() => showError(task.error || '处理失败'));
+                if (task.status === 'cancelled') return finishPolling(() => showError('任务已取消'));
+            } catch (_) {
+                staleTicks += 1;
             }
-        } catch (e) {
-            // Network error, continue polling
-        }
+            const delay = staleTicks >= 10 ? 3000 : 1000;
+            pollTimer = setTimeout(tick, delay);
+        };
+        tick();
+        function finishPolling(then) { stopPolling(); then(); }
+    }
+    function stopPolling() {
+        if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     }
 
-    function updateProgress(task) {
-        const progress = Math.round(task.progress || 0);
-        progressBar.style.width = `${progress}%`;
-        progressPercent.textContent = `${progress}%`;
-        processingStatus.textContent = task.message || '处理中...';
-
-        if (task.eta_formatted && task.eta_seconds > 0) {
-            progressEta.innerHTML = `<i class="fas fa-clock mr-1"></i>${task.eta_formatted}`;
+    function renderProgress(task) {
+        const pct = Math.round(task.progress || 0);
+        els.progressBar.style.width = pct + '%';
+        els.progressPercent.textContent = pct + '%';
+        els.processingStatus.textContent = task.message || '处理中...';
+        if (task.eta_formatted) {
+            els.progressEta.innerHTML = `<i class="fas fa-clock mr-1"></i>${task.eta_formatted}`;
         }
-
         if (task.frames_extracted) {
-            framesExtracted.textContent = `${task.frames_extracted} 帧已提取`;
+            els.framesExtracted.textContent = `${task.frames_extracted} 帧已导出`;
         }
-
         if (task.total_frames_in_video) {
-            videoInfo.textContent = `视频总帧数: ${task.total_frames_in_video}`;
+            els.videoInfo.textContent = `视频总帧数：${task.total_frames_in_video}`;
         }
     }
-
     function resetProgress() {
-        progressBar.style.width = '0%';
-        progressPercent.textContent = '0%';
-        progressEta.innerHTML = '<i class="fas fa-clock mr-1"></i>计算中...';
-        processingTitle.textContent = '正在处理视频...';
-        processingStatus.textContent = '准备中';
-        framesExtracted.textContent = '0 帧已提取';
-        videoInfo.textContent = '';
-        cancelProcessingBtn.disabled = false;
+        els.progressBar.style.width = '0%';
+        els.progressPercent.textContent = '0%';
+        els.uploadBar.style.width = '0%';
+        els.uploadPercent.textContent = '0%';
+        els.uploadProgress.classList.add('hidden');
+        els.progressEta.innerHTML = '<i class="fas fa-clock mr-1"></i>计算中...';
+        els.processingTitle.textContent = '正在处理视频...';
+        els.processingStatus.textContent = '准备中';
+        els.framesExtracted.textContent = '0 帧已导出';
+        els.videoInfo.textContent = '';
+        els.cancelBtn.disabled = false;
     }
 
+    // ---- result / error sections ----
     function showResult(task) {
-        currentTaskResult = task;
-        const result = task.result;
+        currentResult = task;
+        const r = task.result;
+        els.resultSummary.textContent =
+            `已从 ${task.video_filename} 提取 ${r.frames.count} 张图片`;
+        $('stat-frames').textContent = r.frames.count;
+        $('stat-duration').textContent = formatDuration(r.video_info.duration);
+        $('stat-resolution').textContent = r.video_info.resolution;
+        $('stat-size').textContent = `${r.archive.size_mb} MB`;
+        els.resultThumbnail.src = apiUrl(`/api/task/${task.task_id}/frame/${r.thumbnail}`);
+        els.downloadBtn.href = apiUrl(`/api/task/${task.task_id}/download`);
 
-        resultSummary.textContent = `成功从 ${result.video_info.filename} 提取 ${result.frames.count} 张图片`;
-        document.getElementById('stat-frames').textContent = result.frames.count;
-        document.getElementById('stat-duration').textContent = formatDuration(result.video_info.duration);
-        document.getElementById('stat-resolution').textContent = result.video_info.resolution;
-        document.getElementById('stat-size').textContent = `${result.archive.size_mb} MB`;
-
-        resultThumbnail.src = `/api/task/${task.task_id}/frame/${result.thumbnail}`;
-        downloadBtn.href = `/api/task/${task.task_id}/download`;
-
+        if (r.warnings && r.warnings.length) {
+            els.warningList.innerHTML = r.warnings.map((w) => `<li>• ${w}</li>`).join('');
+            els.warningsBox.classList.remove('hidden');
+        } else {
+            els.warningsBox.classList.add('hidden');
+        }
         showSection('result');
-        Toast.success(`成功提取 ${result.frames.count} 帧！`);
+        Toast.success(`成功提取 ${r.frames.count} 帧`);
     }
-
     function showError(message) {
-        errorMessage.textContent = message;
+        els.errorMessage.textContent = message;
         showSection('error');
     }
-
     function showSection(name) {
-        [uploadSection, processingSection, resultSection, errorSection].forEach(s => s.classList.add('hidden'));
-        switch(name) {
-            case 'upload': uploadSection.classList.remove('hidden'); break;
-            case 'processing': processingSection.classList.remove('hidden'); break;
-            case 'result': resultSection.classList.remove('hidden'); break;
-            case 'error': errorSection.classList.remove('hidden'); break;
-        }
+        ['uploadSection', 'processingSection', 'resultSection', 'errorSection']
+            .forEach((k) => els[k].classList.add('hidden'));
+        ({
+            upload: els.uploadSection, processing: els.processingSection,
+            result: els.resultSection, error: els.errorSection,
+        })[name].classList.remove('hidden');
     }
 
-    // Reset for new extraction
-    newExtractionBtn.addEventListener('click', resetUI);
-    retryBtn.addEventListener('click', resetUI);
-
+    els.newExtractionBtn.addEventListener('click', resetUI);
+    els.retryBtn.addEventListener('click', resetUI);
     function resetUI() {
         selectedFile = null;
         currentTaskId = null;
+        localStorage.removeItem(ACTIVE_TASK_KEY);
         stopPolling();
-        videoInput.value = '';
-        fileSelected.classList.add('hidden');
-        uploadEmpty.classList.remove('hidden');
-        settingsPanel.classList.add('hidden');
+        els.videoInput.value = '';
+        els.fileSelected.classList.add('hidden');
+        els.uploadEmpty.classList.remove('hidden');
+        els.settingsPanel.classList.add('hidden');
         showSection('upload');
     }
 
-    // Frame gallery
-    viewFramesBtn.addEventListener('click', openGallery);
-    closeGalleryBtn.addEventListener('click', closeGallery);
-    galleryModal.addEventListener('click', (e) => {
-        if (e.target === galleryModal) closeGallery();
+    // ---- gallery ----
+    els.viewFramesBtn.addEventListener('click', openGallery);
+    els.closeGalleryBtn.addEventListener('click', () => els.galleryModal.classList.add('hidden'));
+    els.galleryModal.addEventListener('click', (e) => {
+        if (e.target === els.galleryModal) els.galleryModal.classList.add('hidden');
     });
-
     async function openGallery() {
-        if (!currentTaskResult) return;
-
-        galleryGrid.innerHTML = '<div class="col-span-full text-center py-8"><div class="spinner w-8 h-8 mx-auto mb-2"></div><p class="text-gray-500">加载中...</p></div>';
-        galleryModal.classList.remove('hidden');
-
+        if (!currentResult) return;
+        els.galleryGrid.innerHTML =
+            '<div class="col-span-full text-center py-8"><div class="spinner w-8 h-8 mx-auto mb-2"></div>加载中...</div>';
+        els.galleryModal.classList.remove('hidden');
         try {
-            const data = await apiFetch(`/api/task/${currentTaskId}/frames`);
-            renderGallery(data);
-        } catch (e) {
-            galleryGrid.innerHTML = '<div class="col-span-full text-center py-8 text-red-500">加载失败</div>';
-        }
-    }
-
-    function closeGallery() {
-        galleryModal.classList.add('hidden');
-    }
-
-    function renderGallery(data) {
-        galleryGrid.innerHTML = '';
-
-        if (!data.files || data.files.length === 0) {
-            galleryGrid.innerHTML = '<div class="col-span-full text-center py-8 text-gray-500">没有帧数据</div>';
-            return;
-        }
-
-        data.files.forEach((filename, index) => {
-            const timestamp = data.timestamps[index] || 0;
-            const div = document.createElement('div');
-            div.className = 'relative group rounded-lg overflow-hidden bg-gray-100 aspect-video cursor-pointer';
-            div.innerHTML = `
-                <img src="/api/task/${currentTaskId}/frame/${filename}"
-                     alt="Frame ${index + 1}"
-                     class="w-full h-full object-cover"
-                     loading="lazy">
-                <div class="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-40 transition-all flex items-center justify-center">
-                    <span class="opacity-0 group-hover:opacity-100 text-white text-sm font-medium transition-opacity">
-                        #${index + 1} · ${formatDuration(timestamp)}
-                    </span>
-                </div>
-                <a href="/api/task/${currentTaskId}/frame/${filename}" download="${filename}"
-                   class="absolute top-1 right-1 w-7 h-7 bg-white bg-opacity-80 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-opacity-100"
-                   onclick="event.stopPropagation()">
-                    <i class="fas fa-download text-xs text-gray-700"></i>
-                </a>
-            `;
-
-            // Click to view full-size
-            div.addEventListener('click', () => {
-                window.open(`/api/task/${currentTaskId}/frame/${filename}`, '_blank');
+            const data = await apiFetch(`/api/task/${currentResult.task_id}/frames`);
+            els.galleryGrid.innerHTML = '';
+            data.files.forEach((name, i) => {
+                const div = document.createElement('div');
+                div.className = 'relative group rounded-lg overflow-hidden bg-gray-100 aspect-video';
+                div.innerHTML = `
+                    <img src="${apiUrl(`/api/task/${currentResult.task_id}/frame/${name}`)}"
+                         class="w-full h-full object-cover" loading="lazy" alt="frame">
+                    <div class="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-40 flex items-center justify-center">
+                        <span class="opacity-0 group-hover:opacity-100 text-white text-sm">#${i + 1} · ${formatDuration(data.timestamps[i])}</span>
+                    </div>`;
+                div.addEventListener('click', () =>
+                    window.open(apiUrl(`/api/task/${currentResult.task_id}/frame/${name}`), '_blank'));
+                els.galleryGrid.appendChild(div);
             });
-
-            galleryGrid.appendChild(div);
-        });
-    }
-
-    // Keyboard shortcut for gallery
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !galleryModal.classList.contains('hidden')) {
-            closeGallery();
+        } catch (_) {
+            els.galleryGrid.innerHTML =
+                '<div class="col-span-full text-center py-8 text-red-500">加载失败</div>';
         }
+    }
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') els.galleryModal.classList.add('hidden');
     });
+
+    // ---- resume after page refresh ----
+    if (currentTaskId) {
+        apiFetch(`/api/task/${currentTaskId}`).then((task) => {
+            if (task.status === 'completed') { currentTaskId = task.task_id; showResult(task); }
+            else if (task.status === 'failed') { showError(task.error || '处理失败'); }
+            else if (task.status === 'cancelled') { localStorage.removeItem(ACTIVE_TASK_KEY); }
+            else { showSection('processing'); renderProgress(task); startPolling(); }
+        }).catch(() => { currentTaskId = null; localStorage.removeItem(ACTIVE_TASK_KEY); });
+    }
 });

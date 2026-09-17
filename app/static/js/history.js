@@ -63,7 +63,10 @@ document.addEventListener('DOMContentLoaded', () => {
         tasks.forEach(task => {
             const card = document.createElement('div');
             card.className = 'bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden card-hover fade-in cursor-pointer';
-            card.addEventListener('click', () => openTaskDetail(task.task_id));
+            card.addEventListener('click', (e) => {
+                if (e.target.closest('a,button')) return;
+                openTaskDetail(task.task_id);
+            });
 
             const videoInfo = task.video_info || {};
             const completedDate = task.completed_at ? formatDate(task.completed_at) : formatDate(task.created_at);
@@ -73,14 +76,17 @@ document.addEventListener('DOMContentLoaded', () => {
                     <!-- Thumbnail -->
                     <div class="sm:w-48 h-32 sm:h-auto bg-gray-100 flex-shrink-0 relative">
                         ${task.has_thumbnail ?
-                            `<img src="/api/task/${task.task_id}/thumbnail" alt="thumbnail"
+                            `<img src="${apiUrl(`/api/task/${task.task_id}/thumbnail`)}" alt="thumbnail"
                                   class="w-full h-full object-cover" loading="lazy">` :
                             `<div class="w-full h-full flex items-center justify-center">
                                 <i class="fas fa-film text-gray-300 text-3xl"></i>
                             </div>`
                         }
-                        <div class="absolute top-2 left-2 bg-black bg-opacity-60 text-white text-xs px-2 py-1 rounded">
-                            ${task.frame_count_extracted} 帧
+                        <div class="absolute top-2 left-2 text-white text-xs px-2 py-1 rounded ${
+                            task.status === 'completed' ? 'bg-black bg-opacity-60'
+                            : task.status === 'failed' ? 'bg-red-500' : 'bg-gray-500'}">
+                            ${task.status === 'completed' ? task.frame_count_extracted + ' 帧'
+                              : task.status === 'failed' ? '失败' : '已取消'}
                         </div>
                     </div>
 
@@ -117,26 +123,27 @@ document.addEventListener('DOMContentLoaded', () => {
                         </div>
 
                         <div class="mt-4 flex flex-wrap gap-2">
-                            <button class="view-btn inline-flex items-center px-3 py-1.5 bg-primary-50 text-primary-700 hover:bg-primary-100 rounded-lg text-sm font-medium transition-colors"
-                                    onclick="event.stopPropagation()">
-                                <i class="fas fa-eye mr-1.5"></i>查看
-                            </button>
-                            <a href="/api/task/${task.task_id}/download"
-                               class="inline-flex items-center px-3 py-1.5 bg-gray-100 text-gray-700 hover:bg-gray-200 rounded-lg text-sm font-medium transition-colors"
-                               onclick="event.stopPropagation()">
-                                <i class="fas fa-download mr-1.5"></i>下载
-                            </a>
-                            <button class="delete-btn inline-flex items-center px-3 py-1.5 text-red-600 hover:bg-red-50 rounded-lg text-sm font-medium transition-colors"
-                                    onclick="event.stopPropagation()">
-                                <i class="fas fa-trash mr-1.5"></i>删除
-                            </button>
+                          ${task.status === 'completed' ? `
+                            <button class="view-btn inline-flex items-center px-3 py-1.5 bg-primary-50 text-primary-700 hover:bg-primary-100 rounded-lg text-sm font-medium transition-colors">
+                                <i class="fas fa-eye mr-1.5"></i>查看</button>
+                            <a href="${apiUrl('/api/task/' + task.task_id + '/download')}"
+                               class="inline-flex items-center px-3 py-1.5 bg-gray-100 text-gray-700 hover:bg-gray-200 rounded-lg text-sm font-medium transition-colors">
+                                <i class="fas fa-download mr-1.5"></i>下载</a>` : `
+                            <span class="inline-flex items-center px-3 py-1.5 text-red-600 text-sm" title="${escapeHtml(task.error || '')}">
+                                <i class="fas fa-exclamation-circle mr-1.5"></i>${escapeHtml((task.error || '处理失败').slice(0, 30))}
+                            </span>`}
+                            <button class="delete-btn inline-flex items-center px-3 py-1.5 text-red-600 hover:bg-red-50 rounded-lg text-sm font-medium transition-colors">
+                                <i class="fas fa-trash mr-1.5"></i>删除</button>
                         </div>
                     </div>
                 </div>
             `;
 
-            // Button events
-            card.querySelector('.view-btn').addEventListener('click', () => openTaskDetail(task.task_id));
+            // Button events (failed/cancelled cards have no view button: null-check)
+            const viewBtn = card.querySelector('.view-btn');
+            if (viewBtn) {
+                viewBtn.addEventListener('click', () => openTaskDetail(task.task_id));
+            }
             card.querySelector('.delete-btn').addEventListener('click', () => deleteTask(task.task_id, card));
 
             historyList.appendChild(card);
@@ -170,7 +177,7 @@ document.addEventListener('DOMContentLoaded', () => {
         detailTitle.textContent = task.video_filename;
         detailSubtitle.textContent = `提取于 ${formatDate(task.completed_at)} · ${frames.count} 帧 · ${result.archive.size_mb} MB`;
         detailDownloadBtn.onclick = () => {
-            window.location.href = `/api/task/${currentDetailTaskId}/download`;
+            window.location.href = apiUrl(`/api/task/${currentDetailTaskId}/download`);
         };
 
         let html = `
@@ -202,9 +209,9 @@ document.addEventListener('DOMContentLoaded', () => {
         frames.files.forEach((filename, index) => {
             const timestamp = frames.timestamps[index] || 0;
             html += `
-                <a href="/api/task/${currentDetailTaskId}/frame/${filename}" target="_blank"
+                <a href="${apiUrl(`/api/task/${currentDetailTaskId}/frame/${filename}`)}" target="_blank"
                    class="relative rounded-lg overflow-hidden bg-gray-100 aspect-video group block">
-                    <img src="/api/task/${currentDetailTaskId}/frame/${filename}"
+                    <img src="${apiUrl(`/api/task/${currentDetailTaskId}/frame/${filename}`)}"
                          alt="Frame ${index + 1}"
                          class="w-full h-full object-cover"
                          loading="lazy">

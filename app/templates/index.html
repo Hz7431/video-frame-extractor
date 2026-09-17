@@ -98,6 +98,18 @@
                 </div>
             </div>
 
+            <!-- Upload Progress -->
+            <div id="upload-progress" class="hidden mb-4">
+                <div class="flex justify-between text-sm mb-1">
+                    <span class="text-gray-600"><i class="fas fa-upload mr-1"></i>正在上传视频...</span>
+                    <span id="upload-percent" class="font-medium text-gray-700">0%</span>
+                </div>
+                <div class="w-full bg-gray-200 rounded-full h-2 overflow-hidden">
+                    <div id="upload-bar" class="h-full bg-primary-500 rounded-full transition-all"
+                         style="width:0%"></div>
+                </div>
+            </div>
+
             <!-- Start Button -->
             <button type="button" id="start-processing-btn"
                     class="w-full bg-primary-500 hover:bg-primary-600 disabled:bg-gray-300 text-white py-3 rounded-xl font-medium transition-colors flex items-center justify-center space-x-2 text-lg">
@@ -177,6 +189,14 @@
             <div class="text-center p-3 bg-gray-50 rounded-lg">
                 <div id="stat-size" class="text-2xl font-bold text-primary-600">0 MB</div>
                 <div class="text-xs text-gray-500">压缩包大小</div>
+            </div>
+        </div>
+
+        <!-- Warnings -->
+        <div id="result-warnings" class="hidden mb-6 bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+            <div class="flex items-start">
+                <i class="fas fa-bell text-yellow-600 mt-0.5 mr-3"></i>
+                <ul id="result-warning-list" class="text-sm text-yellow-800 space-y-1"></ul>
             </div>
         </div>
 
