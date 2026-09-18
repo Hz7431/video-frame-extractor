@@ -89,17 +89,18 @@ def test_success_pipeline(tmp_path, settings):
 
 
 def test_shortfall_delivers_actual_count_with_warning(tmp_path, settings):
-    # Two static scenes + a blurry moving middle: requesting 10 frames
-    # must deliver only the distinct clear frames and report the gap,
-    # instead of padding with near-duplicates.
+    # 120-frame footage with ~96 clear static frames and a blurry moving
+    # middle: requesting 100 delivers every clear stable frame (many
+    # near-identical photos per hold are kept on purpose) and reports the
+    # gap, never pulling moving/blur frames in to pad.
     video = make_video(str(tmp_path / 'static.mp4'), pattern='segments')
-    tm, vp, tid = start_task(settings, video, 10)
+    tm, vp, tid = start_task(settings, video, 100)
     vp.wait_task(tid, 60)
     task = tm.get_task(tid)
     assert task['status'] == TaskStatus.COMPLETED, task.get('error')
     result = task['result']
     count = result['frames']['count']
-    assert 1 <= count < 10, count
+    assert 70 <= count < 100, count
     assert result['warnings'], 'shortfall must be reported'
     assert any('最多筛选出' in w and str(count) in w for w in result['warnings'])
     frame_dir = os.path.join(settings.frame_folder, tid)
@@ -109,9 +110,12 @@ def test_shortfall_delivers_actual_count_with_warning(tmp_path, settings):
                            result['archive']['filename'])
     with zipfile.ZipFile(archive) as zf:
         meta = json.loads(zf.read('metadata.json'))
-        assert meta['frames_requested'] == 10
+        assert meta['frames_requested'] == 100
         assert meta['frames_extracted'] == count
         assert len([n for n in zf.namelist() if n.endswith('.jpg')]) == count
+        # moving middle (source frames 48..71) never pads the shortfall
+        assert all(not (48 <= i <= 71)
+                   for i in meta['frame_source_frames'])
 
 
 def test_non_smart_uniform(tmp_path, settings):

@@ -31,10 +31,10 @@ def test_segments_video_selects_stable_frames_only(tmp_path, settings, app):
     # at least 90% of selected timestamps must fall outside [0.4d, 0.6d].
     outside = sum(not (0.4 * duration <= t <= 0.6 * duration) for t in ts)
     assert outside >= 0.9 * len(ts), (outside, len(ts))
-    # Only two distinct static scenes exist: the result must stay below
-    # the requested 10 frames and carry a shortfall warning.
-    assert 1 <= result['frames']['count'] < 10
-    assert result['warnings']
+    # The static holds contain plenty of clear frames: the requested
+    # count is fully delivered (multiple photos per hold are wanted).
+    assert result['frames']['count'] == 10
+    assert not result['warnings']
 
 
 def test_pan_video_completes_in_sweep_mode(tmp_path, settings, app):

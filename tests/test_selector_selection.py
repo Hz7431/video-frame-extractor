@@ -68,10 +68,10 @@ def test_stable_mode_picks_inside_segments():
     assert res.mode in ('stable', 'mixed')
     chosen = {f.frame_idx for f in res.frames}
     assert not ({10, 11, 12} & chosen)  # no transition frames
-    # Each static hold is one distinct scene: no near-duplicate padding,
-    # so the result stays well below the requested 8 frames and reports it.
-    assert 1 <= len(res.frames) <= 3
-    assert any(str(8) in w and '帧' in w for w in res.warnings), res.warnings
+    # Each clear, stable source frame is a usable training photo: the
+    # requested count is filled from the static holds, no warning.
+    assert len(res.frames) == 8
+    assert not res.warnings
 
 
 def test_sweep_mode_for_continuous_pan():
@@ -85,23 +85,23 @@ def test_sweep_mode_for_continuous_pan():
     assert idxs[0] < 6 and idxs[-1] > 17
 
 
-def test_no_padding_with_near_duplicates():
-    # Requesting 8 frames from footage that only contains two distinct
-    # scenes must deliver 2 frames, not 8 near-duplicate fillers.
+def test_static_hold_keeps_multiple_photos():
+    # A static cuvette hold yields many near-identical frames and the
+    # user explicitly wants all of them as separate training photos:
+    # requesting 8 must deliver 8 distinct source frames, no warning.
     sel = SmartFrameSelector(Settings())
     imgs = [dish(seed=0)] * 12 + [dish(color=(30, 160, 60), seed=0)] * 12
     res = sel.select(build(sel, imgs), 8, smart=True)
     idxs = [f.frame_idx for f in res.frames]
     assert len(set(idxs)) == len(idxs)
-    assert len(res.frames) == 2, len(res.frames)
-    assert any('最多筛选出 2 张' in w for w in res.warnings), res.warnings
+    assert len(res.frames) == 8, len(res.frames)
+    assert not res.warnings
 
 
-def test_revisited_scene_is_deduped_across_distance():
+def test_revisited_scene_keeps_multiple_photos():
     # blue hold -> transition -> green hold -> transition -> blue hold:
-    # the second blue hold must not re-enter as a "new" frame even though
-    # its temporally nearest kept frame is green, and transition frames
-    # must never be selected (stable mode backfills from stable members).
+    # every stable hold contributes multiple photos (the revisited blue
+    # hold is wanted too), while transition frames are never selected.
     sel = SmartFrameSelector(Settings(stable_window=4))
     imgs = [dish(seed=0)] * 8
     imgs += [transition(m) for m in (60, 120, 180)]
@@ -111,8 +111,23 @@ def test_revisited_scene_is_deduped_across_distance():
     res = sel.select(build(sel, imgs), 10, smart=True)
     chosen = {f.frame_idx for f in res.frames}
     assert not ({8, 9, 10, 19, 20, 21} & chosen)
-    assert len(res.frames) == 2, sorted(chosen)
-    assert any('最多筛选出 2 张' in w for w in res.warnings), res.warnings
+    assert len(res.frames) == 10, len(sorted(chosen))
+    assert not res.warnings
+
+
+def test_shortfall_when_stable_frames_run_out():
+    # 27 frames total (12 blue + 3 transitions + 12 green) but only ~20
+    # survive edge trimming / consistency gates: requesting 22 delivers
+    # every clear stable frame and reports the achievable count.
+    sel = SmartFrameSelector(Settings(stable_window=4))
+    imgs = [dish(seed=0)] * 12
+    imgs += [transition(m) for m in (60, 120, 180)]
+    imgs += [dish(color=(30, 160, 60), seed=0)] * 12
+    res = sel.select(build(sel, imgs), 22, smart=True)
+    chosen = {f.frame_idx for f in res.frames}
+    assert not ({12, 13, 14} & chosen)
+    assert len(res.frames) < 22
+    assert any('最多筛选出' in w and '22' in w for w in res.warnings), res.warnings
 
 
 def test_warning_when_video_shorter_than_requested():

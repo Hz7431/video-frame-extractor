@@ -4,12 +4,17 @@ Adaptive smart frame selection.
 Pipeline (built across tasks 5-7):
   candidates -> quality scoring -> stable-segment detection ->
   per-segment medoid consistency gate -> quota allocation / sweep mode ->
-  near-duplicate removal (no duplicate padding: a shortfall is reported).
+  source-frame dedup + temporal backfill.
+
+Every clear, stable source frame is treated as a usable training photo,
+including near-identical frames from one static cuvette hold: visual
+near-duplicates are deliberately NOT collapsed. Only the same source
+frame (picked twice) is removed, and slots are filled until either the
+requested count is reached or the clear frames run out (reported).
 
 Only 320px grayscale thumbnails are retained per candidate, so memory
 stays bounded regardless of video length or resolution.
 """
-import bisect
 import logging
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
@@ -204,111 +209,27 @@ class SmartFrameSelector:
                                      best.quality, 'sweep'))
         return out
 
-    @staticmethod
-    def _nearest_kept(cand, kept_sorted):
-        """The already-kept candidate with the closest frame index.
-        Near-duplicates are temporally local, so comparing against the
-        nearest kept frame (one SSIM call) is enough and stays O(n log n).
+    def _dedupe(self, chosen_cands, pool, target_count):
+        """Collapse repeated source frames and backfill to target_count.
+
+        Each distinct source frame that passed the quality/stability
+        gates is a usable training photo — including near-identical
+        frames from one static cuvette hold — so visual near-duplicates
+        are intentionally kept. Only the same source frame (selected by
+        two allocation paths) is collapsed. Remaining slots are filled
+        from the pool in temporal order for even coverage; when the
+        pool is exhausted the result simply stays short (the caller
+        reports the achievable count).
         """
-        ids = [c.frame_idx for c in kept_sorted]
-        i = bisect.bisect_left(ids, cand.frame_idx)
-        neighbours = []
-        if i > 0:
-            neighbours.append(kept_sorted[i - 1])
-        if i < len(kept_sorted):
-            neighbours.append(kept_sorted[i])
-        return min(neighbours,
-                   key=lambda c: abs(c.frame_idx - cand.frame_idx))
-
-    @staticmethod
-    def _insert_sorted(kept_sorted, cand):
-        """Insert cand keeping the list sorted by frame_idx (Py3.9-safe)."""
-        ids = [c.frame_idx for c in kept_sorted]
-        kept_sorted.insert(bisect.bisect_left(ids, cand.frame_idx), cand)
-
-    def _is_distinct(self, cand, kept_sorted):
-        """True if cand is not a near-duplicate of any kept frame.
-
-        Near-duplicates are temporally local, so first compare against the
-        kept frames immediately before and after the candidate (one SSIM
-        call each). A frame is a structural duplicate when grayscale SSIM
-        exceeds dedup_threshold AND, when both frames carry color
-        descriptors, their saturated-pixel hue correlation also matches
-        (so a same-position solution color change stays distinct).
-
-        When the adjacent scenes both differ, a revisited scene can still
-        sit further away in time (e.g. blue sample, green sample, blue
-        sample). Those twins are found cheaply by pre-filtering on hue
-        correlation and paying an SSIM call only for same-color kept
-        frames, keeping the work bounded.
-        """
-        if not kept_sorted:
-            return True
-        ids = [c.frame_idx for c in kept_sorted]
-        i = bisect.bisect_left(ids, cand.frame_idx)
-        neighbours = []
-        if i > 0:
-            neighbours.append(kept_sorted[i - 1])
-        if i < len(kept_sorted):
-            neighbours.append(kept_sorted[i])
-
-        def is_duplicate(other):
-            if structural_similarity(
-                    other.gray_small, cand.gray_small) \
-                    <= self.settings.dedup_threshold:
-                return False
-            if other.hue_hist is None or cand.hue_hist is None:
-                return True
-            return cv2.compareHist(other.hue_hist, cand.hue_hist,
-                                   cv2.HISTCMP_CORREL) \
-                >= self.settings.color_hist_threshold
-
-        if any(is_duplicate(n) for n in neighbours):
-            return False
-        # Adjacent kept scenes differ structurally: only a same-color kept
-        # frame can still be a structural twin seen earlier/later.
-        if cand.hue_hist is not None:
-            for other in kept_sorted:
-                if other in neighbours or other.hue_hist is None:
-                    continue
-                corr = cv2.compareHist(other.hue_hist, cand.hue_hist,
-                                       cv2.HISTCMP_CORREL)
-                if corr >= self.settings.color_hist_threshold and \
-                        is_duplicate(other):
-                    return False
-        return True
-
-    def _dedupe(self, chosen_cands, pool):
-        """Remove near-duplicates (vs nearest kept frame) and backfill.
-
-        Backfill only accepts frames that are visually distinct from what
-        is already kept: if the video does not contain enough distinct
-        moments, the result stays short instead of padding with repeated
-        frames (the caller reports the actual achievable count). The
-        backfill scan is temporal (frame order), not quality order:
-        near-duplicates are temporally local, so a quality-sorted scan
-        would compare a frame against the wrong scene and could re-add a
-        duplicate whose real twin sits further away in time.
-        """
-        chosen_cands = sorted(chosen_cands, key=lambda c: c.frame_idx)
-        unique = []
-        for c in chosen_cands:
-            if not self._is_distinct(c, unique):
-                near = self._nearest_kept(c, unique)
-                if c.quality > near.quality:
-                    # Replace the lower-quality duplicate in place.
-                    unique[unique.index(near)] = c
-            else:
-                self._insert_sorted(unique, c)
-        target_slots = len(chosen_cands)
-        chosen_ids = {c.frame_idx for c in unique}
+        picked = {}
+        for c in sorted(chosen_cands, key=lambda x: x.frame_idx):
+            picked.setdefault(c.frame_idx, c)
         for c in sorted(pool, key=lambda x: x.frame_idx):
-            if len(unique) >= target_slots:
+            if len(picked) >= target_count:
                 break
-            if c.frame_idx not in chosen_ids and self._is_distinct(c, unique):
-                self._insert_sorted(unique, c)
-                chosen_ids.add(c.frame_idx)
-        return sorted(unique, key=lambda c: c.frame_idx)
+            if c.frame_idx not in picked:
+                picked[c.frame_idx] = c
+        return [picked[i] for i in sorted(picked)]
 
     def global_weak_gate(self, cands):
         """
@@ -410,33 +331,17 @@ class SmartFrameSelector:
                         c for c in rest
                         if c.frame_idx in {f.frame_idx for f in swept})
 
-        chosen_cands = self._dedupe(chosen_cands, eligible)
-        chosen_cands = chosen_cands[:target_count]
-
-        if len(chosen_cands) < target_count:
-            # Last-resort: sweep the mode-eligible remainder, but accept
-            # only frames visually distinct from what is kept. No
-            # near-duplicate padding: if the video only contains a few
-            # distinct moments, the result stays short and is reported.
-            have = {c.frame_idx for c in chosen_cands}
-            extra = self._sweep(
-                [c for c in eligible if c.frame_idx not in have],
-                target_count - len(chosen_cands))
-            by_idx = {c.frame_idx: c for c in eligible}
-            for f in sorted(extra, key=lambda x: x.frame_idx):
-                cand = by_idx[f.frame_idx]
-                if self._is_distinct(cand, chosen_cands):
-                    self._insert_sorted(chosen_cands, cand)
+        chosen_cands = self._dedupe(chosen_cands, eligible, target_count)
 
         if not chosen_cands:
             raise InsufficientFramesError(
-                '未筛选到任何清晰且不重复的可用帧，'
+                '未筛选到任何清晰稳定的可用帧，'
                 '请尝试更稳定地拍摄或改善光线')
         if len(chosen_cands) < target_count:
             warnings.append(
-                f'视频中最多筛选出 {len(chosen_cands)} 张清晰且不重复的帧'
+                f'视频中最多筛选出 {len(chosen_cands)} 张清晰稳定的帧'
                 f'（目标 {target_count} 张），已按实际数量生成；'
-                '如需更多画面请更换视频或降低帧数')
+                '如需更多画面请重新拍摄更长的停留片段或降低帧数')
 
         frames = [SelectedFrame(c.frame_idx, c.timestamp, c.quality,
                                 mode if mode != 'mixed' else

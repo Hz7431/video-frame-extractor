@@ -121,7 +121,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         // Informational only: the user may request up to 500 frames; if the
-        // video cannot yield that many clear, distinct frames, the backend
+        // video cannot yield that many clear, stable frames, the backend
         // delivers the achievable count and reports it.
         span.textContent = `视频时长约 ${formatDuration(duration)}，可设置 1-500 张；若合格帧不足，将按实际能筛选出的数量生成`;
         els.frameEstimate.classList.remove('hidden');
@@ -244,7 +244,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const requested = parseInt(task.frame_count, 10) || 0;
         if (requested && r.frames.count < requested) {
             els.resultSummary.textContent =
-                `目标 ${requested} 张，视频中最多筛选出 ${r.frames.count} 张清晰不重复的画面，已生成 ${r.frames.count} 张（来源：${task.video_filename}）`;
+                `目标 ${requested} 张，视频中最多筛选出 ${r.frames.count} 张清晰稳定的画面，已生成 ${r.frames.count} 张（来源：${task.video_filename}）`;
         } else {
             els.resultSummary.textContent =
                 `已从 ${task.video_filename} 提取 ${r.frames.count} 张图片`;
