@@ -176,7 +176,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const frames = result.frames;
 
         detailTitle.textContent = task.video_filename;
-        detailSubtitle.textContent = `提取于 ${formatDate(task.completed_at)} · ${frames.count} 帧 · ${result.archive.size_mb} MB`;
+        const requested = parseInt(task.frame_count, 10) || 0;
+        const shortfall = requested && frames.count < requested;
+        detailSubtitle.textContent = `提取于 ${formatDate(task.completed_at)} · ${frames.count} 帧`
+            + (shortfall ? `（目标 ${requested} 张）` : '')
+            + ` · ${result.archive.size_mb} MB`;
         detailDownloadBtn.onclick = () => {
             window.location.href = apiUrl(`/api/task/${currentDetailTaskId}/download`);
         };
@@ -185,8 +189,8 @@ document.addEventListener('DOMContentLoaded', () => {
             <!-- Video info -->
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
                 <div class="text-center p-3 bg-gray-50 rounded-lg">
-                    <div class="text-lg font-bold text-primary-600">${frames.count}</div>
-                    <div class="text-xs text-gray-500">提取帧数</div>
+                    <div class="text-lg font-bold text-primary-600">${frames.count}${shortfall ? `/${requested}` : ''}</div>
+                    <div class="text-xs text-gray-500">提取帧数${shortfall ? '（实际/目标）' : ''}</div>
                 </div>
                 <div class="text-center p-3 bg-gray-50 rounded-lg">
                     <div class="text-lg font-bold text-primary-600">${formatDuration(videoInfo.duration)}</div>
@@ -201,6 +205,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="text-xs text-gray-500">帧率</div>
                 </div>
             </div>
+
+            ${(result.warnings && result.warnings.length) ? `
+            <div class="mb-6 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800">
+                <i class="fas fa-exclamation-triangle mr-1"></i>
+                ${result.warnings.map((w) => `<span class="mr-2">• ${escapeHtml(w)}</span>`).join('')}
+            </div>` : ''}
 
             <!-- Frame gallery -->
             <h4 class="font-medium text-gray-800 mb-3">帧预览 (${frames.count} 张)</h4>

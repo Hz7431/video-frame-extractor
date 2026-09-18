@@ -37,6 +37,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let pollTimer = null;
     let currentResult = null;
     let xhr = null;
+    const HARD_MAX_FRAMES = 500;   // mirrors Settings.max_frames
 
     // ---- frame count sync ----
     els.frameCountSlider.addEventListener('input', () => {
@@ -44,8 +45,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     els.frameCountInput.addEventListener('input', () => {
         let v = parseInt(els.frameCountInput.value) || 20;
-        v = Math.max(1, Math.min(
-            parseInt(els.frameCountInput.max, 10) || HARD_MAX_FRAMES, v));
+        v = Math.max(1, Math.min(HARD_MAX_FRAMES, v));
         els.frameCountInput.value = v;
         els.frameCountSlider.value = Math.min(
             parseInt(els.frameCountSlider.max, 10) || 100, v);
@@ -101,10 +101,7 @@ document.addEventListener('DOMContentLoaded', () => {
         probeVideoDuration(file).then(applyFrameEstimate);
     }
 
-    // ---- duration-based frame count estimate (browser-side metadata) ----
-    const HARD_MAX_FRAMES = 500;   // mirrors Settings.max_frames
-    const MAX_FRAMES_PER_SECOND = 1; // adjacent frames within a second are near-duplicates
-
+    // ---- duration info (browser-side metadata; never hard-caps the input) ----
     function probeVideoDuration(file) {
         return new Promise((resolve) => {
             const url = URL.createObjectURL(file);
@@ -121,22 +118,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const span = els.frameEstimate.querySelector('span');
         if (!Number.isFinite(duration) || duration <= 0) {
             els.frameEstimate.classList.add('hidden');
-            els.frameCountSlider.min = 5;
-            els.frameCountSlider.max = 100;
-            els.frameCountInput.max = HARD_MAX_FRAMES;
             return;
         }
-        const est = Math.max(1, Math.min(
-            HARD_MAX_FRAMES, Math.floor(duration * MAX_FRAMES_PER_SECOND)));
-        els.frameCountSlider.min = 1;
-        els.frameCountSlider.max = est;
-        els.frameCountInput.max = est;
-        // Clamp the current choice if it exceeds what the duration allows.
-        if (parseInt(els.frameCountInput.value, 10) > est) {
-            els.frameCountInput.value = est;
-            els.frameCountSlider.value = est;
-        }
-        span.textContent = `视频时长约 ${formatDuration(duration)}，按每秒最多 1 张估算，最多可生成 ${est} 张`;
+        // Informational only: the user may request up to 500 frames; if the
+        // video cannot yield that many clear, distinct frames, the backend
+        // delivers the achievable count and reports it.
+        span.textContent = `视频时长约 ${formatDuration(duration)}，可设置 1-500 张；若合格帧不足，将按实际能筛选出的数量生成`;
         els.frameEstimate.classList.remove('hidden');
     }
 
@@ -149,9 +136,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const form = new FormData();
         form.append('video', selectedFile);
-        const maxAllowed = parseInt(els.frameCountInput.max, 10) || HARD_MAX_FRAMES;
         const frameCount = Math.max(1, Math.min(
-            maxAllowed, parseInt(els.frameCountInput.value, 10) || 20));
+            HARD_MAX_FRAMES, parseInt(els.frameCountInput.value, 10) || 20));
         els.frameCountInput.value = frameCount;
         form.append('frame_count', frameCount);
         form.append('smart_selection', els.smartSelection.checked ? 'true' : 'false');
@@ -255,8 +241,14 @@ document.addEventListener('DOMContentLoaded', () => {
     function showResult(task) {
         currentResult = task;
         const r = task.result;
-        els.resultSummary.textContent =
-            `已从 ${task.video_filename} 提取 ${r.frames.count} 张图片`;
+        const requested = parseInt(task.frame_count, 10) || 0;
+        if (requested && r.frames.count < requested) {
+            els.resultSummary.textContent =
+                `目标 ${requested} 张，视频中最多筛选出 ${r.frames.count} 张清晰不重复的画面，已生成 ${r.frames.count} 张（来源：${task.video_filename}）`;
+        } else {
+            els.resultSummary.textContent =
+                `已从 ${task.video_filename} 提取 ${r.frames.count} 张图片`;
+        }
         $('stat-frames').textContent = r.frames.count;
         $('stat-duration').textContent = formatDuration(r.video_info.duration);
         $('stat-resolution').textContent = r.video_info.resolution;
@@ -298,9 +290,6 @@ document.addEventListener('DOMContentLoaded', () => {
         els.uploadEmpty.classList.remove('hidden');
         els.settingsPanel.classList.add('hidden');
         els.frameEstimate.classList.add('hidden');
-        els.frameCountSlider.min = 5;
-        els.frameCountSlider.max = 100;
-        els.frameCountInput.max = HARD_MAX_FRAMES;
         els.frameCountSlider.value = 20;
         els.frameCountInput.value = 20;
         showSection('upload');

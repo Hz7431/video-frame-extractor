@@ -39,6 +39,9 @@ class Settings:
     stability_threshold: float = 0.82
     stable_window: int = 4
     dedup_threshold: float = 0.95
+    # Hue-histogram correlation below which two structurally identical
+    # frames still count as distinct (different cuvette solution color).
+    color_hist_threshold: float = 0.90
     candidate_floor: int = 120
     candidate_multiplier: int = 10
     candidate_cap: int = 600

@@ -4,4 +4,10 @@ __pycache__/
 data/
 *.tmp
 .venv/
+.venv39/
 .superpowers/
+_smoke_data/
+_smoke_*
+_probe_*
+_pt_*
+_pytest*.log

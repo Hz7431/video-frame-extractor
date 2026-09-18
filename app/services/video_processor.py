@@ -273,8 +273,8 @@ class VideoProcessor:
                 idx += 1
             cap.release()
             cap = None
-            if len(saved) < min(3, target_count):
-                raise FrameExtractionError('成功导出的图片数量过少')
+            if not saved:
+                raise FrameExtractionError('没有成功导出任何图片')
 
             # ---- Thumbnail from the first saved frame
             thumb = self._read_jpeg(os.path.join(frame_dir, saved[0]))
@@ -300,6 +300,7 @@ class VideoProcessor:
                 'video_resolution': f'{width}x{height}',
                 'fps': round(fps, 3),
                 'total_video_frames': total,
+                'frames_requested': target_count,
                 'frames_extracted': len(saved),
                 'extraction_time': datetime.now().isoformat(),
                 'smart_selection_enabled': smart,

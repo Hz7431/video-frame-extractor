@@ -25,7 +25,7 @@ def wait_terminal(app, tid, timeout=60):
 
 
 def test_upload_and_poll_flow(tmp_path, settings, app):
-    video = make_video(str(tmp_path / 'x.mp4'))
+    video = make_video(str(tmp_path / 'x.mp4'), pattern='pan')
     client = app.test_client()
     resp = post_video(app, video)
     assert resp.status_code == 202, resp.get_json()
@@ -51,7 +51,7 @@ def test_upload_and_poll_flow(tmp_path, settings, app):
 
 
 def test_history_lists_completed(tmp_path, settings, app):
-    video = make_video(str(tmp_path / 'y.mp4'))
+    video = make_video(str(tmp_path / 'y.mp4'), pattern='pan')
     resp = post_video(app, video, n=6)
     tid = resp.get_json()['task_id']
     wait_terminal(app, tid)

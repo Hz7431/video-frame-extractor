@@ -39,7 +39,9 @@ def start_task(settings, video_path, n=10, smart=True):
 
 
 def test_success_pipeline(tmp_path, settings):
-    video = make_video(str(tmp_path / 'a.mp4'))
+    # Pan footage has a distinct frame every moment, so the requested
+    # count is fully delivered.
+    video = make_video(str(tmp_path / 'a.mp4'), pattern='pan')
     tm, vp, tid = start_task(settings, video, 10)
     vp.wait_task(tid, 60)
     task = tm.get_task(tid)
@@ -77,12 +79,39 @@ def test_success_pipeline(tmp_path, settings):
         zipped = [n for n in names if n.endswith('.jpg')]
         assert zipped == frames['files']
         meta = json.loads(zf.read('metadata.json'))
+        assert meta['frames_requested'] == 10
         assert meta['frames_extracted'] == 10
         assert meta['frame_files'] == frames['files']
         assert meta['frame_source_frames'] == frames['source_frames']
         assert meta['selection_mode'] in ('stable', 'sweep', 'mixed', 'uniform')
     # upload temp dir removed after success
     assert not os.path.exists(os.path.join(settings.upload_folder, tid))
+
+
+def test_shortfall_delivers_actual_count_with_warning(tmp_path, settings):
+    # Two static scenes + a blurry moving middle: requesting 10 frames
+    # must deliver only the distinct clear frames and report the gap,
+    # instead of padding with near-duplicates.
+    video = make_video(str(tmp_path / 'static.mp4'), pattern='segments')
+    tm, vp, tid = start_task(settings, video, 10)
+    vp.wait_task(tid, 60)
+    task = tm.get_task(tid)
+    assert task['status'] == TaskStatus.COMPLETED, task.get('error')
+    result = task['result']
+    count = result['frames']['count']
+    assert 1 <= count < 10, count
+    assert result['warnings'], 'shortfall must be reported'
+    assert any('最多筛选出' in w and str(count) in w for w in result['warnings'])
+    frame_dir = os.path.join(settings.frame_folder, tid)
+    jpgs = sorted(f for f in os.listdir(frame_dir) if f != 'thumb.jpg')
+    assert len(jpgs) == count
+    archive = os.path.join(settings.archive_folder,
+                           result['archive']['filename'])
+    with zipfile.ZipFile(archive) as zf:
+        meta = json.loads(zf.read('metadata.json'))
+        assert meta['frames_requested'] == 10
+        assert meta['frames_extracted'] == count
+        assert len([n for n in zf.namelist() if n.endswith('.jpg')]) == count
 
 
 def test_non_smart_uniform(tmp_path, settings):

@@ -23,13 +23,18 @@ def test_segments_video_selects_stable_frames_only(tmp_path, settings, app):
     ext.processor.wait_task(tid, 60)
     task = ext.task_manager.get_task(tid)
     assert task['status'] == 'completed', task.get('error')
-    ts = task['result']['frames']['timestamps']
-    duration = task['result']['video_info']['duration']
+    result = task['result']
+    ts = result['frames']['timestamps']
+    duration = result['video_info']['duration']
     # Middle 20% is the blurry moving section. A candidate at the exact
     # segment boundary (0.6*duration) is allowed, so assert statistically:
     # at least 90% of selected timestamps must fall outside [0.4d, 0.6d].
     outside = sum(not (0.4 * duration <= t <= 0.6 * duration) for t in ts)
     assert outside >= 0.9 * len(ts), (outside, len(ts))
+    # Only two distinct static scenes exist: the result must stay below
+    # the requested 10 frames and carry a shortfall warning.
+    assert 1 <= result['frames']['count'] < 10
+    assert result['warnings']
 
 
 def test_pan_video_completes_in_sweep_mode(tmp_path, settings, app):
@@ -87,7 +92,7 @@ def test_simulated_restart_recovers_and_cleans(tmp_path, settings, app):
 
 def test_download_zip_contains_metadata_and_images(tmp_path, settings, app):
     import zipfile
-    video = make_video(str(tmp_path / 'dl.mp4'))
+    video = make_video(str(tmp_path / 'dl.mp4'), pattern='pan')
     tid = upload(app, video, 6)
     ext = app.extensions['frame_extractor']
     ext.processor.wait_task(tid, 60)
