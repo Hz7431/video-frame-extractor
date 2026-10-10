@@ -75,11 +75,20 @@ def test_safe_source_filename_handles_unicode_and_empty():
     ('比色皿cuvette-01.mp4', 'cuvette-01'),
     ('dish 01.MOV', 'dish_01'),
     ('a:b c*d.mp4', 'a_b_c_d'),
+    ('6.mp4', '6'),
+    ('6.5.mp4', '6_5'),
+    ('v1.2.3.mp4', 'v1_2_3'),
     ('   ', 'video'),
     ('', 'video'),
 ])
 def test_safe_video_stem(raw, expected):
     assert safe_video_stem(raw) == expected
+
+
+def test_safe_video_stem_is_idempotent():
+    # An already sanitised stem must not change on a second pass.
+    assert safe_video_stem('6_5') == '6_5'
+    assert safe_video_stem('v1_2_3') == 'v1_2_3'
 
 
 def test_safe_video_stem_custom_fallback():

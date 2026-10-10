@@ -150,3 +150,77 @@ def test_batch_upload_multiple_videos(tmp_path):
     hist = client.get('/api/history?limit=20').get_json()
     listed = {t['task_id'] for t in hist['tasks']}
     assert all(tid in listed for tid in tids)
+
+
+def _start_named_video(application, tmp_path, index, name, n=8):
+    vpath = make_video(str(tmp_path / f'bv{index}.mp4'), pattern='pan')
+    client = application.test_client()
+    with open(vpath, 'rb') as f:
+        resp = client.post(
+            '/api/upload',
+            data={'video': (io.BytesIO(f.read()), name),
+                  'frame_count': str(n), 'smart_selection': 'true'},
+            content_type='multipart/form-data',
+            headers={'X-Requested-With': 'XMLHttpRequest'})
+    assert resp.status_code == 202, resp.get_json()
+    return resp.get_json()['task_id']
+
+
+def test_batch_download_combined_zip(tmp_path):
+    """One-click batch download returns one zip with a subfolder per video."""
+    import zipfile
+    from flask import Flask
+    from app.config import Settings
+    from app.extensions import init_app
+
+    settings = Settings(data_folder=str(tmp_path / 'cdata'),
+                        max_concurrent_tasks=2)
+    application = Flask(__name__)
+    init_app(application, settings)
+    client = application.test_client()
+    ext = application.extensions['frame_extractor']
+
+    t1 = _start_named_video(application, tmp_path, 1, 'sample_a.mp4')
+    t2 = _start_named_video(application, tmp_path, 2, 'sample_b.mp4')
+    for tid in (t1, t2):
+        ext.processor.wait_task(tid, 60)
+        assert ext.task_manager.get_task(tid)['status'] == 'completed'
+
+    resp = client.get(f'/api/batch/download?task_ids={t1},{t2}')
+    assert resp.status_code == 200
+    assert resp.mimetype == 'application/zip'
+    names = zipfile.ZipFile(io.BytesIO(resp.data)).namelist()
+    assert any(n.startswith('sample_a/') and n.endswith('.jpg') for n in names)
+    assert any(n.startswith('sample_b/') and n.endswith('.jpg') for n in names)
+    assert 'sample_a/metadata.json' in names
+    assert 'sample_b/metadata.json' in names
+    assert 'batch_summary.json' in names
+    # Each video contributes 8 frames.
+    assert sum(n.startswith('sample_a/') and n.endswith('.jpg') for n in names) == 8
+    assert sum(n.startswith('sample_b/') and n.endswith('.jpg') for n in names) == 8
+
+
+def test_batch_download_validation(tmp_path):
+    from flask import Flask
+    from app.config import Settings
+    from app.extensions import init_app
+
+    settings = Settings(data_folder=str(tmp_path / 'vdata'),
+                        max_concurrent_tasks=1)
+    application = Flask(__name__)
+    init_app(application, settings)
+    client = application.test_client()
+    ext = application.extensions['frame_extractor']
+    assert client.get('/api/batch/download').status_code == 400
+    assert client.get('/api/batch/download?task_ids=not-a-uuid').status_code == 400
+    # Unknown but well-formed id -> 404.
+    missing = '00000000-0000-0000-0000-000000000000'
+    assert client.get(
+        f'/api/batch/download?task_ids={missing}').status_code == 404
+    # A failed (non-completed) task cannot be included -> 409.
+    bad = client.post('/api/upload', data={
+        'video': (io.BytesIO(b'broken bytes'), 'bad.mp4'),
+    }, content_type='multipart/form-data').get_json()['task_id']
+    ext.processor.wait_task(bad, 30)
+    assert client.get(
+        f'/api/batch/download?task_ids={bad}').status_code == 409

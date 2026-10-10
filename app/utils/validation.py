@@ -76,6 +76,9 @@ def safe_source_filename(original: str, fallback: str = 'video') -> str:
 _UNSAFE_NAME_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 _WHITESPACE_RE = re.compile(r'\s+')
 _DUPLICATE_UNDERSCORE_RE = re.compile(r'_+')
+# A single real trailing extension ('.mp4'); greedy group(1) keeps dots
+# that are part of the name ('6.5.mp4' -> '6.5').
+_REAL_EXT_RE = re.compile(r'^(.*)(\.[A-Za-z0-9]{1,10})$')
 # Exported frame filenames must stay ASCII-only (ML pipelines and some
 # filesystems/tools do not handle non-ASCII paths well).
 _NON_ASCII_RE = re.compile(r'[^A-Za-z0-9._\-\s]')
@@ -87,16 +90,24 @@ def safe_video_stem(original: str, fallback: str = 'video') -> str:
 
     Illegal Windows characters and whitespace become underscores; all
     other non-ASCII characters (e.g. Chinese names such as '比色皿实验')
-    are removed. If nothing remains, the fallback is used (the caller
-    passes 'video_<task-id-prefix>' so names stay unique across tasks).
-    The result is capped at 60 characters and never empty.
+    are removed. Dots remaining INSIDE the name (e.g. '6.5.mp4' ->
+    '6.5') also become underscores ('6_5'), so labels such as 6 and 6.5
+    never share a prefix. The function is idempotent: an already
+    sanitised stem ('6_5') is returned unchanged. If nothing remains,
+    the fallback is used (the caller passes 'video_<task-id-prefix>' so
+    names stay unique across tasks). The result is capped at 60 chars
+    and never empty.
     """
     stem = original or ''
     # Replace illegal characters BEFORE basename/splitdrive: otherwise
     # Windows would interpret a leading 'x:' as a drive letter.
     stem = _UNSAFE_NAME_RE.sub('_', stem)
-    stem = os.path.splitext(os.path.basename(stem))[0]
-    stem = _NON_ASCII_RE.sub('', stem)
+    base = os.path.basename(stem)
+    m = _REAL_EXT_RE.match(base)
+    if m:
+        base = m.group(1)
+    stem = _NON_ASCII_RE.sub('', base)
+    stem = stem.replace('.', '_')
     stem = _WHITESPACE_RE.sub('_', stem.strip())
     stem = _DUPLICATE_UNDERSCORE_RE.sub('_', stem).strip('._ -')
     return stem[:60] or fallback

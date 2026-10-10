@@ -26,6 +26,7 @@ document.addEventListener('DOMContentLoaded', () => {
         batchProcessingSummary: $('batch-processing-summary'),
         batchProcessingList: $('batch-processing-list'), batchCancelBtn: $('batch-cancel-btn'),
         batchResultSummary: $('batch-result-summary'), batchResultList: $('batch-result-list'),
+        batchDownloadAllBtn: $('batch-download-all-btn'),
         batchNewBtn: $('batch-new-btn'),
         progressBar: $('progress-bar'), progressPercent: $('progress-percent'),
         progressEta: $('progress-eta'), processingTitle: $('processing-title'),
@@ -564,6 +565,7 @@ document.addEventListener('DOMContentLoaded', () => {
         els.batchResultSummary.textContent =
             `共 ${batchItems.length} 个视频：成功 ${completed.length}，失败 ${failed.length}，取消 ${cancelled.length}；共提取 ${totalFrames} 张图片`;
         els.batchResultList.innerHTML = batchItems.map((it, i) => resultRow(it, i)).join('');
+        els.batchDownloadAllBtn.classList.toggle('hidden', completed.length === 0);
         localStorage.removeItem(BATCH_TASKS_KEY);
         showSection('batchResult');
         window.scrollTo({top: 0});
@@ -632,6 +634,23 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!btn) return;
         const it = batchItems[parseInt(btn.dataset.index, 10)];
         if (it && it.taskId) openGallery(it.taskId);
+    });
+
+    // One-click download: one combined zip with a subfolder per video.
+    els.batchDownloadAllBtn.addEventListener('click', () => {
+        const ids = batchItems
+            .filter((it) => it.status === 'completed' && it.taskId)
+            .map((it) => it.taskId);
+        if (!ids.length) {
+            Toast.error('没有可下载的成功任务');
+            return;
+        }
+        const a = document.createElement('a');
+        a.href = apiUrl('/api/batch/download?task_ids=' + ids.join(','));
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
     });
 
     function persistBatch() {
