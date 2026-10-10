@@ -99,3 +99,54 @@ def test_failed_task_visible_in_history(tmp_path, settings, app):
     item = next(t for t in data['tasks'] if t['task_id'] == tid)
     assert item['status'] == 'failed'
     assert item['error']
+
+
+def test_batch_upload_multiple_videos(tmp_path):
+    """Submitting several videos in one go creates one task per video;
+    the processor runs them in parallel up to the limit and queues the rest,
+    and every task yields its own downloadable archive."""
+    from flask import Flask
+    from app.config import Settings
+    from app.extensions import init_app
+
+    settings = Settings(data_folder=str(tmp_path / 'bdata'),
+                        max_concurrent_tasks=2)
+    application = Flask(__name__)
+    init_app(application, settings)
+    client = application.test_client()
+    ext = application.extensions['frame_extractor']
+
+    tids = []
+    for n in range(3):
+        vpath = make_video(str(tmp_path / f'v{n}.mp4'), pattern='pan')
+        with open(vpath, 'rb') as f:
+            data = {
+                'video': (io.BytesIO(f.read()), f'clip-{n}.mp4'),
+                'frame_count': '8',
+                'smart_selection': 'true',
+            }
+            resp = client.post(
+                '/api/upload', data=data,
+                content_type='multipart/form-data',
+                headers={'X-Requested-With': 'XMLHttpRequest'})
+        assert resp.status_code == 202, resp.get_json()
+        tids.append(resp.get_json()['task_id'])
+
+    for tid in tids:
+        ext.processor.wait_task(tid, 60)
+        task = ext.task_manager.get_task(tid)
+        assert task['status'] == 'completed', task.get('error')
+
+    # Each task has its own frame directory and downloadable archive.
+    archives = set()
+    for tid in tids:
+        dl = client.get(f'/api/task/{tid}/download')
+        assert dl.status_code == 200
+        assert dl.mimetype == 'application/zip'
+        archives.add(dl.data)
+    assert len(archives) == len(tids)
+
+    # All batch tasks are listed in history.
+    hist = client.get('/api/history?limit=20').get_json()
+    listed = {t['task_id'] for t in hist['tasks']}
+    assert all(tid in listed for tid in tids)

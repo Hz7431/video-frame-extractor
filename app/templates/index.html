@@ -20,10 +20,10 @@
                 </div>
                 <div>
                     <p class="text-lg font-medium text-gray-700">拖拽视频文件到此处</p>
-                    <p class="text-gray-500 mt-1">或点击选择文件</p>
+                    <p class="text-gray-500 mt-1">或点击选择文件，支持一次选择多个视频</p>
                 </div>
                 <p class="text-sm text-gray-400">
-                    支持 MP4, AVI, MOV, MKV, WEBM 等格式 · 最大 500MB
+                    支持 MP4, AVI, MOV, MKV, WEBM 等格式 · 单个最大 500MB · 可批量上传
                 </p>
                 <button type="button" id="select-file-btn"
                         class="bg-primary-500 hover:bg-primary-600 text-white px-6 py-2.5 rounded-lg font-medium transition-colors inline-flex items-center space-x-2">
@@ -36,9 +36,16 @@
                 <div class="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto">
                     <i class="fas fa-file-video text-green-500 text-3xl"></i>
                 </div>
-                <div>
+                <!-- single file -->
+                <div id="single-file-info">
                     <p id="selected-filename" class="text-lg font-medium text-gray-700 truncate px-4"></p>
                     <p id="selected-filesize" class="text-gray-500 mt-1"></p>
+                </div>
+                <!-- multiple files -->
+                <div id="multi-file-info" class="hidden">
+                    <p id="selected-file-summary" class="text-base font-medium text-gray-700"></p>
+                    <div id="selected-file-list"
+                         class="mt-2 max-h-48 overflow-y-auto text-left border border-gray-200 rounded-lg divide-y divide-gray-100"></div>
                 </div>
                 <button type="button" id="change-file-btn"
                         class="text-gray-500 hover:text-primary-600 text-sm transition-colors">
@@ -46,7 +53,7 @@
                 </button>
             </div>
 
-            <input type="file" id="video-input" accept="video/*" class="hidden">
+            <input type="file" id="video-input" accept="video/*" multiple class="hidden">
         </div>
 
         <!-- Settings -->
@@ -218,6 +225,38 @@
         </div>
         <button type="button" id="new-extraction-btn"
                 class="w-full mt-3 text-gray-500 hover:text-primary-600 py-2 transition-colors text-sm">
+            <i class="fas fa-plus mr-1"></i>提取新视频
+        </button>
+    </div>
+
+    <!-- Batch Processing Section -->
+    <div id="batch-processing-section" class="hidden bg-white rounded-2xl shadow-sm border border-gray-200 p-6 md:p-8 slide-up">
+        <div class="mb-6">
+            <h3 id="batch-processing-title" class="text-xl font-semibold text-gray-800 flex items-center">
+                <span class="spinner w-6 h-6 mr-3"></span>正在批量处理视频...
+            </h3>
+            <p id="batch-processing-summary" class="text-gray-500 mt-1 text-sm"></p>
+        </div>
+        <div id="batch-processing-list" class="space-y-3 mb-6"></div>
+        <button type="button" id="batch-cancel-btn"
+                class="w-full border border-red-200 text-red-600 hover:bg-red-50 py-2.5 rounded-lg font-medium transition-colors flex items-center justify-center space-x-2">
+            <i class="fas fa-times"></i>
+            <span>取消全部任务</span>
+        </button>
+    </div>
+
+    <!-- Batch Result Section -->
+    <div id="batch-result-section" class="hidden bg-white rounded-2xl shadow-sm border border-gray-200 p-6 md:p-8 slide-up">
+        <div class="text-center mb-6">
+            <div class="w-20 h-20 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <i class="fas fa-check-double text-green-500 text-4xl"></i>
+            </div>
+            <h3 class="text-xl font-semibold text-gray-800">批量处理结束</h3>
+            <p id="batch-result-summary" class="text-gray-500 mt-1 text-sm"></p>
+        </div>
+        <div id="batch-result-list" class="space-y-3 mb-6"></div>
+        <button type="button" id="batch-new-btn"
+                class="w-full text-gray-500 hover:text-primary-600 py-2 transition-colors text-sm">
             <i class="fas fa-plus mr-1"></i>提取新视频
         </button>
     </div>

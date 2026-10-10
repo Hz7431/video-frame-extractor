@@ -5,6 +5,7 @@ data/
 *.tmp
 .venv/
 .venv39/
+.idea/
 .superpowers/
 _smoke_data/
 _smoke_*

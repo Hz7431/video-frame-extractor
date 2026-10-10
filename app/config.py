@@ -45,7 +45,7 @@ class Settings:
     motion_penalty: float = 0.35
 
     # Execution
-    max_concurrent_tasks: int = 2
+    max_concurrent_tasks: int = 3
     progress_save_interval: float = 1.0
 
     def __post_init__(self):

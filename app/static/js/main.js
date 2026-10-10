@@ -1,7 +1,9 @@
 /**
- * Main page: XHR upload with real progress, resumable polling, warnings.
+ * Main page: single-video and batch (multi-video) XHR upload,
+ * per-task progress polling, aggregated results, resumable after refresh.
  */
 const ACTIVE_TASK_KEY = 'vfe.activeTask';
+const BATCH_TASKS_KEY = 'vfe.batchTasks';
 
 document.addEventListener('DOMContentLoaded', () => {
     const $ = (id) => document.getElementById(id);
@@ -9,14 +11,22 @@ document.addEventListener('DOMContentLoaded', () => {
         uploadZone: $('upload-zone'), videoInput: $('video-input'),
         uploadEmpty: $('upload-empty'), fileSelected: $('file-selected'),
         selectFileBtn: $('select-file-btn'), changeFileBtn: $('change-file-btn'),
-        settingsPanel: $('settings-panel'), selectedFilename: $('selected-filename'),
-        selectedFilesize: $('selected-filesize'),
+        settingsPanel: $('settings-panel'),
+        singleFileInfo: $('single-file-info'), multiFileInfo: $('multi-file-info'),
+        selectedFilename: $('selected-filename'), selectedFilesize: $('selected-filesize'),
+        selectedFileSummary: $('selected-file-summary'), selectedFileList: $('selected-file-list'),
         frameCountSlider: $('frame-count-slider'), frameCountInput: $('frame-count-input'),
         frameEstimate: $('frame-estimate'),
         smartSelection: $('smart-selection'), startBtn: $('start-processing-btn'),
         cancelBtn: $('cancel-processing-btn'),
         uploadSection: $('upload-section'), processingSection: $('processing-section'),
         resultSection: $('result-section'), errorSection: $('error-section'),
+        batchProcessingSection: $('batch-processing-section'),
+        batchResultSection: $('batch-result-section'),
+        batchProcessingSummary: $('batch-processing-summary'),
+        batchProcessingList: $('batch-processing-list'), batchCancelBtn: $('batch-cancel-btn'),
+        batchResultSummary: $('batch-result-summary'), batchResultList: $('batch-result-list'),
+        batchNewBtn: $('batch-new-btn'),
         progressBar: $('progress-bar'), progressPercent: $('progress-percent'),
         progressEta: $('progress-eta'), processingTitle: $('processing-title'),
         processingStatus: $('processing-status'), framesExtracted: $('frames-extracted'),
@@ -32,19 +42,38 @@ document.addEventListener('DOMContentLoaded', () => {
         galleryCount: $('gallery-count'), galleryContent: $('gallery-content'),
     };
 
+    // ---- shared state ----
+    let selectedFiles = [];
+    // single-video flow
     let selectedFile = null;
     let currentTaskId = localStorage.getItem(ACTIVE_TASK_KEY);
     let pollTimer = null;
     let currentResult = null;
     let xhr = null;
+    // batch flow
+    let batchItems = [];  // {file,name,taskId,status,progress,message,error,result}
+    let batchPollTimer = null;
+    let batchXhr = null;
+    let batchCancelled = false;
+
     const HARD_MAX_FRAMES = 500;   // mirrors Settings.max_frames
+    const ALLOWED_EXT = ['mp4', 'avi', 'mov', 'mkv', 'webm', 'flv', 'wmv'];
+    const MAX_SIZE = 500 * 1024 * 1024;
+    const TERMINAL = ['completed', 'failed', 'cancelled'];
+
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, (c) => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;',
+            '"': '&quot;', "'": '&#39;',
+        }[c]));
+    }
 
     // ---- frame count sync ----
     els.frameCountSlider.addEventListener('input', () => {
         els.frameCountInput.value = els.frameCountSlider.value;
     });
     els.frameCountInput.addEventListener('input', () => {
-        let v = parseInt(els.frameCountInput.value) || 20;
+        let v = parseInt(els.frameCountInput.value, 10) || 20;
         v = Math.max(1, Math.min(HARD_MAX_FRAMES, v));
         els.frameCountInput.value = v;
         els.frameCountSlider.value = Math.min(
@@ -61,7 +90,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (els.fileSelected.classList.contains('hidden')) els.videoInput.click();
     });
     els.videoInput.addEventListener('change', (e) => {
-        if (e.target.files.length) handleFile(e.target.files[0]);
+        if (e.target.files.length) handleFiles(Array.from(e.target.files));
     });
     ['dragenter', 'dragover', 'dragleave', 'drop'].forEach((ev) => {
         els.uploadZone.addEventListener(ev, (e) => {
@@ -72,36 +101,87 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 els.uploadZone.classList.remove('drag-over');
                 if (ev === 'drop' && e.dataTransfer.files.length) {
-                    const f = e.dataTransfer.files[0];
-                    if (f.type.startsWith('video/')) handleFile(f);
+                    const dropped = Array.from(e.dataTransfer.files)
+                        .filter((f) => f.type.startsWith('video/'));
+                    if (dropped.length) handleFiles(dropped);
                     else Toast.error('请上传视频文件');
                 }
             }
         });
     });
 
-    function handleFile(file) {
-        const allowed = ['mp4', 'avi', 'mov', 'mkv', 'webm', 'flv', 'wmv'];
-        const ext = file.name.split('.').pop().toLowerCase();
-        if (!allowed.includes(ext) && !file.type.startsWith('video/')) {
-            Toast.error('不支持的文件格式');
-            return;
+    function validateFiles(files) {
+        const valid = [];
+        const bad = [];
+        files.forEach((file) => {
+            const ext = file.name.split('.').pop().toLowerCase();
+            if (!ALLOWED_EXT.includes(ext) && !file.type.startsWith('video/')) {
+                bad.push(`${file.name}（格式不支持）`);
+            } else if (file.size === 0) {
+                bad.push(`${file.name}（空文件）`);
+            } else if (file.size > MAX_SIZE) {
+                bad.push(`${file.name}（超过 500MB）`);
+            } else {
+                valid.push(file);
+            }
+        });
+        if (bad.length) {
+            Toast.error(bad.slice(0, 3).join('；') + (bad.length > 3 ? ' 等' : ''));
         }
-        if (file.size > 500 * 1024 * 1024) {
-            Toast.error('文件大小不能超过 500MB');
-            return;
-        }
-        selectedFile = file;
-        els.selectedFilename.textContent = file.name;
-        els.selectedFilesize.textContent = formatFileSize(file.size);
+        return valid;
+    }
+
+    function handleFiles(files) {
+        const valid = validateFiles(files);
+        if (!valid.length) return;
+        selectedFiles = valid;
         els.uploadEmpty.classList.add('hidden');
         els.fileSelected.classList.remove('hidden');
         els.settingsPanel.classList.remove('hidden');
-        // Estimate the maximum useful frame count from the video duration.
+        if (valid.length === 1) renderSingleSelection(valid[0]);
+        else renderMultiSelection(valid);
+    }
+
+    function setStartLabel(multi, n) {
+        els.startBtn.querySelector('span').textContent =
+            multi ? `开始批量提取（${n} 个视频）` : '开始提取帧';
+    }
+
+    function renderSingleSelection(file) {
+        els.singleFileInfo.classList.remove('hidden');
+        els.multiFileInfo.classList.add('hidden');
+        els.selectedFilename.textContent = file.name;
+        els.selectedFilesize.textContent = formatFileSize(file.size);
+        setStartLabel(false);
         probeVideoDuration(file).then(applyFrameEstimate);
     }
 
-    // ---- duration info (browser-side metadata; never hard-caps the input) ----
+    function renderMultiSelection(files) {
+        els.singleFileInfo.classList.add('hidden');
+        els.multiFileInfo.classList.remove('hidden');
+        const total = files.reduce((s, f) => s + f.size, 0);
+        els.selectedFileSummary.textContent =
+            `已选择 ${files.length} 个视频，共 ${formatFileSize(total)}`;
+        els.selectedFileList.innerHTML = files.map((f, i) => `
+            <div class="flex items-center justify-between px-3 py-2 text-sm">
+                <span class="truncate pr-2">
+                    <i class="fas fa-file-video text-gray-400 mr-2"></i>${escapeHtml(f.name)}
+                </span>
+                <span class="text-gray-400 shrink-0" id="sf-meta-${i}">${formatFileSize(f.size)}</span>
+            </div>`).join('');
+        setStartLabel(true, files.length);
+        const span = els.frameEstimate.querySelector('span');
+        span.textContent = `每个视频都将按下方帧数提取（共 ${files.length} 个任务，服务器自动排队处理）；合格画面不足时按实际数量生成`;
+        els.frameEstimate.classList.remove('hidden');
+        files.forEach((f, i) => probeVideoDuration(f).then((d) => {
+            const cell = $(`sf-meta-${i}`);
+            if (cell && Number.isFinite(d)) {
+                cell.textContent = `${formatFileSize(f.size)} · ${formatDuration(d)}`;
+            }
+        }));
+    }
+
+    // ---- duration probe (browser-side metadata; never hard-caps input) ----
     function probeVideoDuration(file) {
         return new Promise((resolve) => {
             const url = URL.createObjectURL(file);
@@ -120,27 +200,37 @@ document.addEventListener('DOMContentLoaded', () => {
             els.frameEstimate.classList.add('hidden');
             return;
         }
-        // Informational only: the user may request up to 500 frames; if the
-        // video cannot yield that many clear, stable frames, the backend
-        // delivers the achievable count and reports it.
         span.textContent = `视频时长约 ${formatDuration(duration)}，可设置 1-500 张；若合格帧不足，将按实际能筛选出的数量生成`;
         els.frameEstimate.classList.remove('hidden');
     }
 
-    // ---- upload via XHR (real progress) ----
+    // ---- shared start ----
     els.startBtn.addEventListener('click', () => {
-        if (!selectedFile) return;
+        if (!selectedFiles.length) return;
+        let frameCount = parseInt(els.frameCountInput.value, 10) || 20;
+        frameCount = Math.max(1, Math.min(HARD_MAX_FRAMES, frameCount));
+        els.frameCountInput.value = frameCount;
+        const smart = els.smartSelection.checked;
+        if (selectedFiles.length === 1) {
+            startSingle(selectedFiles[0], frameCount, smart);
+        } else {
+            startBatch(frameCount, smart);
+        }
+    });
+
+    // =================================================================
+    // Single-video flow (unchanged behavior)
+    // =================================================================
+    function startSingle(file, frameCount, smart) {
+        selectedFile = file;
         showSection('processing');
         resetProgress();
         els.uploadProgress.classList.remove('hidden');
 
         const form = new FormData();
-        form.append('video', selectedFile);
-        const frameCount = Math.max(1, Math.min(
-            HARD_MAX_FRAMES, parseInt(els.frameCountInput.value, 10) || 20));
-        els.frameCountInput.value = frameCount;
+        form.append('video', file);
         form.append('frame_count', frameCount);
-        form.append('smart_selection', els.smartSelection.checked ? 'true' : 'false');
+        form.append('smart_selection', smart ? 'true' : 'false');
 
         xhr = new XMLHttpRequest();
         xhr.open('POST', apiUrl('/api/upload'));
@@ -166,7 +256,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
         xhr.onerror = () => showError('网络错误，上传中断，请重试');
         xhr.send(form);
-    });
+    }
 
     els.cancelBtn.addEventListener('click', async () => {
         if (!await confirmAction('确定取消处理吗？已上传和已处理的内容都会被清除。')) return;
@@ -182,7 +272,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // ---- polling with backoff ----
     function startPolling() {
         stopPolling();
         let staleTicks = 0;
@@ -237,7 +326,6 @@ document.addEventListener('DOMContentLoaded', () => {
         els.cancelBtn.disabled = false;
     }
 
-    // ---- result / error sections ----
     function showResult(task) {
         currentResult = task;
         const r = task.result;
@@ -265,55 +353,387 @@ document.addEventListener('DOMContentLoaded', () => {
         showSection('result');
         Toast.success(`成功提取 ${r.frames.count} 帧`);
     }
+
+    // =================================================================
+    // Batch (multi-video) flow
+    // =================================================================
+    function startBatch(frameCount, smart) {
+        batchCancelled = false;
+        batchItems = selectedFiles.map((f) => ({
+            file: f, name: f.name, taskId: null,
+            status: 'pending', progress: 0, message: '等待上传...',
+            error: null, result: null,
+        }));
+        showSection('batchProcessing');
+        renderBatchProcessing();
+        uploadBatch(frameCount, smart);
+    }
+
+    async function uploadBatch(frameCount, smart) {
+        for (let i = 0; i < batchItems.length; i++) {
+            if (batchCancelled) break;
+            const item = batchItems[i];
+            item.status = 'uploading';
+            item.message = '准备上传...';
+            item.progress = 0;
+            renderBatchProcessing();
+            try {
+                const taskId = await uploadOne(item, i, frameCount, smart);
+                item.taskId = taskId;
+                item.status = 'queued';
+                item.message = '已上传，等待处理...';
+                item.progress = 1;
+                persistBatch();
+            } catch (err) {
+                if (batchCancelled) {
+                    item.status = 'cancelled';
+                    item.message = '已取消';
+                } else {
+                    item.status = 'failed';
+                    item.message = '上传失败';
+                    item.error = err.message || '上传失败';
+                }
+            }
+            renderBatchProcessing();
+        }
+        persistBatch();
+        startBatchPolling();
+    }
+
+    function uploadOne(item, index, frameCount, smart) {
+        return new Promise((resolve, reject) => {
+            const form = new FormData();
+            form.append('video', item.file);
+            form.append('frame_count', frameCount);
+            form.append('smart_selection', smart ? 'true' : 'false');
+            batchXhr = new XMLHttpRequest();
+            batchXhr.open('POST', apiUrl('/api/upload'));
+            batchXhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+            batchXhr.upload.onprogress = (e) => {
+                if (!e.lengthComputable) return;
+                const pct = Math.round(e.loaded / e.total * 100);
+                item.progress = pct;
+                item.message = `正在上传 ${pct}%`;
+                renderBatchProcessing();
+            };
+            batchXhr.onload = () => {
+                let data = {};
+                try { data = JSON.parse(batchXhr.responseText); } catch (_) { /* */ }
+                if (batchXhr.status === 202) resolve(data.task_id);
+                else reject(new Error(data.error || '上传失败'));
+            };
+            batchXhr.onerror = () => reject(new Error('网络错误，上传中断'));
+            batchXhr.onabort = () => reject(new Error('已取消'));
+            batchXhr.send(form);
+        });
+    }
+
+    function startBatchPolling() {
+        stopBatchPolling();
+        const tick = async () => {
+            await Promise.all(batchItems.map(async (it) => {
+                if (!it.taskId || TERMINAL.includes(it.status)) return;
+                try {
+                    const task = await apiFetch(`/api/task/${it.taskId}`);
+                    it.status = task.status;
+                    it.progress = task.progress;
+                    it.message = task.message || '';
+                    if (task.status === 'completed') it.result = task.result;
+                    if (task.status === 'failed') it.error = task.error || '处理失败';
+                } catch (_) { /* retry on next tick */ }
+            }));
+            renderBatchProcessing();
+            const allDone = batchItems.every(
+                (it) => !it.taskId || TERMINAL.includes(it.status));
+            if (allDone) {
+                stopBatchPolling();
+                showBatchResult();
+            } else {
+                batchPollTimer = setTimeout(tick, 1000);
+            }
+        };
+        tick();
+    }
+    function stopBatchPolling() {
+        if (batchPollTimer) { clearTimeout(batchPollTimer); batchPollTimer = null; }
+    }
+
+    function statusIcon(status) {
+        return ({
+            pending: '<i class="fas fa-hourglass-half text-gray-400"></i>',
+            uploading: '<i class="fas fa-cloud-upload-alt text-blue-400"></i>',
+            queued: '<i class="fas fa-hourglass-half text-amber-400"></i>',
+            processing: '<span class="spinner w-3.5 h-3.5 inline-block align-middle"></span>',
+            analyzing: '<span class="spinner w-3.5 h-3.5 inline-block align-middle"></span>',
+            extracting: '<span class="spinner w-3.5 h-3.5 inline-block align-middle"></span>',
+            packaging: '<span class="spinner w-3.5 h-3.5 inline-block align-middle"></span>',
+            completed: '<i class="fas fa-check-circle text-green-500"></i>',
+            failed: '<i class="fas fa-times-circle text-red-500"></i>',
+            cancelled: '<i class="fas fa-ban text-gray-400"></i>',
+        })[status] || '';
+    }
+
+    function renderBatchProcessing() {
+        els.batchProcessingList.innerHTML = batchItems.map((it, i) => {
+            const pct = it.status === 'uploading'
+                ? Math.round(it.progress || 0)
+                : Math.round(it.progress || 0);
+            const barColor = it.status === 'failed' ? 'bg-red-500'
+                : it.status === 'cancelled' ? 'bg-gray-400'
+                : it.status === 'completed' ? 'bg-green-500' : 'bg-primary-500';
+            const active = it.taskId && !TERMINAL.includes(it.status);
+            const uploadingNow = it.status === 'uploading';
+            return `
+            <div class="border border-gray-200 rounded-xl p-4">
+                <div class="flex items-center justify-between mb-2 gap-2">
+                    <span class="text-sm font-medium text-gray-700 truncate">
+                        ${statusIcon(it.status)}
+                        <span class="ml-2">${escapeHtml(it.name)}</span>
+                    </span>
+                    <span class="text-xs text-gray-400 shrink-0">
+                        ${escapeHtml(it.message || '')} · ${pct}%
+                    </span>
+                </div>
+                <div class="w-full bg-gray-100 rounded-full h-2 overflow-hidden">
+                    <div class="${barColor} h-full rounded-full transition-all"
+                         style="width:${Math.max(2, pct)}%"></div>
+                </div>
+                ${(active || uploadingNow) ? `
+                <div class="mt-2 flex justify-end">
+                    <button type="button" class="bp-cancel text-xs text-red-500 hover:text-red-700"
+                            data-index="${i}">
+                        <i class="fas fa-times mr-1"></i>取消此视频
+                    </button>
+                </div>` : ''}
+            </div>`;
+        }).join('');
+        updateBatchSummary();
+    }
+
+    function updateBatchSummary() {
+        const done = batchItems.filter((it) => TERMINAL.includes(it.status)).length;
+        const completed = batchItems.filter((it) => it.status === 'completed').length;
+        const failed = batchItems.filter((it) => it.status === 'failed').length;
+        const uploading = batchItems.some((it) => it.status === 'uploading');
+        els.batchProcessingSummary.textContent =
+            `共 ${batchItems.length} 个视频 · 已结束 ${done}（成功 ${completed}，失败 ${failed}）`
+            + (uploading ? ' · 正在依次上传，上传后服务器自动排队处理（最多 3 个并行）' : '');
+    }
+
+    // Per-row cancel (delegated).
+    els.batchProcessingList.addEventListener('click', (e) => {
+        const btn = e.target.closest('.bp-cancel');
+        if (!btn) return;
+        cancelBatchItem(parseInt(btn.dataset.index, 10));
+    });
+    async function cancelBatchItem(i) {
+        const it = batchItems[i];
+        if (it.status === 'uploading' && batchXhr && batchXhr.readyState !== 4) {
+            batchXhr.abort();
+        }
+        if (it.taskId && !TERMINAL.includes(it.status)) {
+            try {
+                await apiFetch(`/api/task/${it.taskId}/cancel`, {method: 'POST'});
+            } catch (_) { /* shown already */ }
+        }
+    }
+
+    // Cancel everything.
+    els.batchCancelBtn.addEventListener('click', async () => {
+        if (!await confirmAction('确定取消全部任务吗？未上传的将停止，已提交的会请求取消，已完成的不受影响。')) return;
+        batchCancelled = true;
+        if (batchXhr && batchXhr.readyState !== 4) batchXhr.abort();
+        batchItems.forEach((it) => {
+            if (!it.taskId && (it.status === 'pending' || it.status === 'uploading')) {
+                it.status = 'cancelled';
+                it.message = '已取消';
+            }
+            if (it.taskId && !TERMINAL.includes(it.status)) {
+                apiFetch(`/api/task/${it.taskId}/cancel`, {method: 'POST'}).catch(() => {});
+            }
+        });
+        renderBatchProcessing();
+    });
+
+    function showBatchResult() {
+        const completed = batchItems.filter((it) => it.status === 'completed');
+        const failed = batchItems.filter((it) => it.status === 'failed');
+        const cancelled = batchItems.filter((it) => it.status === 'cancelled');
+        const totalFrames = completed.reduce(
+            (s, it) => s + (it.result ? it.result.frames.count : 0), 0);
+        els.batchResultSummary.textContent =
+            `共 ${batchItems.length} 个视频：成功 ${completed.length}，失败 ${failed.length}，取消 ${cancelled.length}；共提取 ${totalFrames} 张图片`;
+        els.batchResultList.innerHTML = batchItems.map((it, i) => resultRow(it, i)).join('');
+        localStorage.removeItem(BATCH_TASKS_KEY);
+        showSection('batchResult');
+        window.scrollTo({top: 0});
+        if (completed.length) Toast.success(`批量处理结束，共提取 ${totalFrames} 帧`);
+    }
+
+    function resultRow(it, i) {
+        if (it.status === 'completed') {
+            const r = it.result;
+            const warn = (r.warnings && r.warnings.length)
+                ? `<p class="text-xs text-amber-600 mt-2">
+                       <i class="fas fa-bell mr-1"></i>${escapeHtml(r.warnings[0])}
+                   </p>` : '';
+            return `
+            <div class="border border-gray-200 rounded-xl p-4">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-sm font-medium text-gray-700 truncate">
+                        <i class="fas fa-check-circle text-green-500"></i>
+                        <span class="ml-2">${escapeHtml(it.name)}</span>
+                    </span>
+                    <span class="text-xs text-gray-400 shrink-0">
+                        ${r.frames.count} 张 · ${r.archive.size_mb} MB
+                    </span>
+                </div>
+                ${warn}
+                <div class="grid grid-cols-2 gap-2 mt-3">
+                    <button type="button" class="br-view border border-gray-300 hover:bg-gray-50
+                            text-gray-700 py-2 rounded-lg text-sm flex items-center justify-center"
+                            data-index="${i}">
+                        <i class="fas fa-images mr-1"></i>查看帧
+                    </button>
+                    <a href="${apiUrl(`/api/task/${it.taskId}/download`)}"
+                       class="bg-primary-500 hover:bg-primary-600 text-white py-2 rounded-lg
+                              text-sm flex items-center justify-center">
+                        <i class="fas fa-download mr-1"></i>下载 ZIP
+                    </a>
+                </div>
+            </div>`;
+        }
+        if (it.status === 'cancelled') {
+            return `
+            <div class="border border-gray-200 rounded-xl p-4 flex items-center justify-between gap-2">
+                <span class="text-sm text-gray-500 truncate">
+                    <i class="fas fa-ban text-gray-400"></i>
+                    <span class="ml-2">${escapeHtml(it.name)}</span>
+                </span>
+                <span class="text-xs text-gray-400 shrink-0">已取消</span>
+            </div>`;
+        }
+        return `
+        <div class="border border-red-200 rounded-xl p-4">
+            <div class="flex items-center justify-between gap-2">
+                <span class="text-sm font-medium text-red-600 truncate">
+                    <i class="fas fa-times-circle text-red-500"></i>
+                    <span class="ml-2">${escapeHtml(it.name)}</span>
+                </span>
+                <span class="text-xs text-red-400 shrink-0">失败</span>
+            </div>
+            <p class="text-xs text-red-500 mt-2">${escapeHtml(it.error || '处理失败')}</p>
+        </div>`;
+    }
+
+    // "View frames" from a batch row (delegated).
+    els.batchResultList.addEventListener('click', (e) => {
+        const btn = e.target.closest('.br-view');
+        if (!btn) return;
+        const it = batchItems[parseInt(btn.dataset.index, 10)];
+        if (it && it.taskId) openGallery(it.taskId);
+    });
+
+    function persistBatch() {
+        const rows = batchItems
+            .filter((it) => it.taskId)
+            .map((it) => ({taskId: it.taskId, name: it.name}));
+        if (rows.length) localStorage.setItem(BATCH_TASKS_KEY, JSON.stringify(rows));
+        else localStorage.removeItem(BATCH_TASKS_KEY);
+    }
+
+    async function resumeBatch(rows) {
+        showSection('batchProcessing');
+        batchItems = rows.map((r) => ({
+            file: null, name: r.name, taskId: r.taskId,
+            status: 'pending', progress: 0, message: '恢复中...',
+            error: null, result: null,
+        }));
+        await Promise.all(batchItems.map(async (it) => {
+            try {
+                const task = await apiFetch(`/api/task/${it.taskId}`);
+                it.status = task.status;
+                it.progress = task.progress;
+                it.message = task.message || '';
+                if (task.status === 'completed') it.result = task.result;
+                if (task.status === 'failed') it.error = task.error || '处理失败';
+            } catch (_) {
+                it.status = 'failed';
+                it.error = '任务不可用（可能已被删除）';
+                it.message = '任务不可用';
+            }
+        }));
+        const allDone = batchItems.every((it) => TERMINAL.includes(it.status));
+        renderBatchProcessing();
+        if (allDone) showBatchResult();
+        else startBatchPolling();
+    }
+
+    // =================================================================
+    // Shared: sections, reset, gallery, resume
+    // =================================================================
     function showError(message) {
         els.errorMessage.textContent = message;
         showSection('error');
     }
     function showSection(name) {
-        ['uploadSection', 'processingSection', 'resultSection', 'errorSection']
+        ['uploadSection', 'processingSection', 'resultSection', 'errorSection',
+         'batchProcessingSection', 'batchResultSection']
             .forEach((k) => els[k].classList.add('hidden'));
         ({
             upload: els.uploadSection, processing: els.processingSection,
             result: els.resultSection, error: els.errorSection,
+            batchProcessing: els.batchProcessingSection,
+            batchResult: els.batchResultSection,
         })[name].classList.remove('hidden');
     }
 
-    els.newExtractionBtn.addEventListener('click', resetUI);
-    els.retryBtn.addEventListener('click', resetUI);
     function resetUI() {
+        selectedFiles = [];
         selectedFile = null;
         currentTaskId = null;
+        batchItems = [];
+        batchCancelled = false;
         localStorage.removeItem(ACTIVE_TASK_KEY);
+        localStorage.removeItem(BATCH_TASKS_KEY);
         stopPolling();
+        stopBatchPolling();
         els.videoInput.value = '';
         els.fileSelected.classList.add('hidden');
         els.uploadEmpty.classList.remove('hidden');
         els.settingsPanel.classList.add('hidden');
         els.frameEstimate.classList.add('hidden');
+        els.multiFileInfo.classList.add('hidden');
+        els.singleFileInfo.classList.remove('hidden');
         els.frameCountSlider.value = 20;
         els.frameCountInput.value = 20;
+        setStartLabel(false);
         showSection('upload');
     }
+    els.newExtractionBtn.addEventListener('click', resetUI);
+    els.retryBtn.addEventListener('click', resetUI);
+    els.batchNewBtn.addEventListener('click', resetUI);
 
-    // ---- gallery ----
-    els.viewFramesBtn.addEventListener('click', openGallery);
+    // ---- gallery (works for any task id) ----
+    els.viewFramesBtn.addEventListener('click', () => {
+        if (currentResult) openGallery(currentResult.task_id);
+    });
     els.closeGalleryBtn.addEventListener('click', () => els.galleryModal.classList.add('hidden'));
     els.galleryModal.addEventListener('click', (e) => {
         if (e.target === els.galleryModal) els.galleryModal.classList.add('hidden');
     });
-    async function openGallery() {
-        if (!currentResult) return;
+    async function openGallery(taskId) {
         els.galleryGrid.innerHTML =
             '<div class="col-span-full text-center py-8"><div class="spinner w-8 h-8 mx-auto mb-2"></div>加载中...</div>';
         els.galleryModal.classList.remove('hidden');
         els.galleryContent.scrollTop = 0;
         try {
-            const data = await apiFetch(`/api/task/${currentResult.task_id}/frames`);
+            const data = await apiFetch(`/api/task/${taskId}/frames`);
             els.galleryGrid.innerHTML = '';
             els.galleryTitle.textContent = `提取的帧预览（共 ${data.count} 张）`;
             els.galleryCount.textContent = data.count;
             data.files.forEach((name, i) => {
-                const src = apiUrl(`/api/task/${currentResult.task_id}/frame/${encodeURIComponent(name)}`);
+                const src = apiUrl(`/api/task/${taskId}/frame/${encodeURIComponent(name)}`);
                 const div = document.createElement('div');
                 div.className = 'relative group rounded-lg overflow-hidden bg-neutral-900 aspect-video cursor-zoom-in';
                 div.title = name;
@@ -338,8 +758,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.key === 'Escape') els.galleryModal.classList.add('hidden');
     });
 
-    // ---- resume after page refresh ----
-    if (currentTaskId) {
+    // ---- resume after page refresh (batch takes precedence) ----
+    let batchStored = null;
+    try {
+        batchStored = JSON.parse(localStorage.getItem(BATCH_TASKS_KEY) || 'null');
+    } catch (_) { batchStored = null; }
+    if (batchStored && batchStored.length) {
+        resumeBatch(batchStored);
+    } else if (currentTaskId) {
         apiFetch(`/api/task/${currentTaskId}`).then((task) => {
             if (task.status === 'completed') { currentTaskId = task.task_id; showResult(task); }
             else if (task.status === 'failed') { showError(task.error || '处理失败'); }
