@@ -12,3 +12,5 @@ _smoke_*
 _probe_*
 _pt_*
 _pytest*.log
+build/
+dist/

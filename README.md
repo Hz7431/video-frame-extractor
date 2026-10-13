@@ -59,6 +59,38 @@ python run.py
 
 启动后访问: http://localhost:5000 （历史页：http://localhost:5000/history）
 
+### 打包为 EXE（免 Python 环境运行）
+
+把工具分发给没有 Python 环境的电脑（实验室同门/公共机）时，可打包为单文件 exe：
+
+```bash
+# 1) 一次性准备构建环境
+python -m venv .venv
+.venv\Scripts\pip install -r requirements-dev.txt pyinstaller
+
+# 2) 构建（约 1–2 分钟）
+.venv\Scripts\python -m PyInstaller --noconfirm VideoFrameExtractor.spec
+```
+
+产物：`dist/VideoFrameExtractor.exe`（单文件约 65MB，双击即用，无需安装任何依赖）。
+
+**exe 与 `python run.py` 的行为差异**（均为桌面工具安全默认值，可用环境变量覆盖）：
+
+| 项 | python run.py | exe（frozen） | 覆盖方式 |
+|----|---------------|---------------|----------|
+| 监听地址 | 0.0.0.0 | 127.0.0.1（不暴露局域网） | `HOST` |
+| DEBUG/reloader | 开 | 关（reloader 无法在 frozen 下重启进程） | `DEBUG=true` |
+| 端口 | 5000 | 5000 起依次探测 10 个端口，全占用则随机空闲端口（启动横幅会提示实际端口） | `PORT` |
+| 自动开浏览器 | 关 | 启动后自动打开 | `OPEN_BROWSER=0` 关闭 |
+| 数据目录 | 项目根 `data/` | **exe 所在目录**旁的 `data/` | `DATA_FOLDER` |
+
+注意事项：
+
+- **不要把 exe 放进 Program Files 等无写权限目录**，`data/` 需要写权限；放桌面或任意普通文件夹即可；
+- Windows Defender / 部分杀软可能对 PyInstaller 单文件程序误报，这是已知现象（未签名的自解压程序特征所致）。可信使用场景加白名单即可；如需彻底规避，把 spec 中 `EXE(...)` 改为 onedir 模式（多文件目录，误报率低）；
+- 单文件模式首次启动需自解压到临时目录，比直接运行慢几秒，属正常现象；
+- exe 启动后控制台窗口显示访问地址与数据目录，**关闭窗口或 Ctrl+C 即退出服务**；处理中的任务会被启动恢复机制标记为失败并清理，不留脏数据。
+
 ## 🔌 集成到已有 Flask 系统（子模块）
 
 项目提供 **扩展装配点** `init_app`，三行代码即可挂进宿主应用，全部路由自动带上 `url_prefix`：
@@ -113,9 +145,11 @@ video-frame-extractor/
 │   ├── frames/                  # 提取的帧 + 缩略图（按任务 id 分目录）
 │   ├── archives/                # ZIP 压缩包
 │   └── tasks/                   # 任务状态 JSON（持久化）
-├── tests/                       # pytest 测试（117 个用例）
-├── conftest.py                  # 共享合成视频夹具
 ├── requirements.txt
+├── requirements-dev.txt
+├── VideoFrameExtractor.spec       # PyInstaller 打包配置（构建单文件 exe）
+├── conftest.py                  # 共享合成视频夹具
+├── tests/                       # pytest 测试（124 个用例）
 ├── run.py                       # 启动脚本
 └── README.md
 ```
@@ -212,7 +246,7 @@ frames_batch_20261010_164636.zip
 | `max_concurrent_tasks` | 3 | 最大并行处理任务数 |
 | `progress_save_interval` | 1.0 | 进度落盘间隔（秒） |
 
-运行参数环境变量：`PORT`（默认 5000）、`HOST`（默认 0.0.0.0）、`DEBUG`（默认 true）。
+运行参数环境变量：`PORT`（默认 5000）、`HOST`（默认 0.0.0.0；exe 下默认 127.0.0.1）、`DEBUG`（默认 true；exe 下默认 false）、`OPEN_BROWSER`（exe 下默认开启）。
 
 ## 🛰️ 离线部署
 
@@ -226,7 +260,7 @@ frames_batch_20261010_164636.zip
 ## 🧪 测试
 
 ```bash
-python -m pytest -v        # 117 个用例：单元（校验/事务/状态机/选帧）+ API（含多视频批量/合并 ZIP）+ 端到端
+python -m pytest -v        # 124 个用例：单元（校验/事务/状态机/选帧/启动工具）+ API（含多视频批量/合并 ZIP）+ 端到端
 ```
 
 端到端覆盖：稳定段视频只选稳定帧、停留段内多帧足量保留、稳定帧不足请求数时按实际数量交付并带警告、扫拍视频 sweep 模式、**多视频批量提交（并发+排队，每任务独立 ZIP）、一键合并 ZIP（按视频分子文件夹）与批量中单个视频失败隔离**、API 取消清理全部目录、模拟重启恢复（中断任务标记失败 + 孤儿清理 + 已完成任务保留）、ZIP 内容校验。
