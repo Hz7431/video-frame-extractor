@@ -33,6 +33,19 @@ def upload_video():
     frame_count = clamp_frame_count(request.form.get('frame_count'), settings)
     smart = request.form.get('smart_selection', 'true').lower() == 'true'
 
+    # Optional YOLO cuvette crop; validated here so bad options fail
+    # fast (400) before any file is written.
+    crop_options = None
+    if request.form.get('crop_cuvette', 'false').lower() == 'true':
+        crop_class = request.form.get('crop_class', 'Cuvette')
+        if crop_class not in ('Cuvette', 'Solution'):
+            return jsonify({'error': '裁剪对象只支持 Cuvette（比色皿）'
+                            '或 Solution（溶液）'}), 400
+        if not os.path.isfile(settings.cuvette_model_path):
+            return jsonify({'error': '服务器未找到比色皿识别模型文件 '
+                            f'({settings.cuvette_model_path})，无法启用自动裁剪'}), 400
+        crop_options = {'class_name': crop_class}
+
     task_id = tm.create_task(file.filename, frame_count)
     upload_dir = os.path.join(settings.upload_folder, task_id)
     os.makedirs(upload_dir, exist_ok=True)
@@ -49,7 +62,8 @@ def upload_video():
         return jsonify({'error': '视频上传失败，请重试'}), 400
 
     try:
-        vp.start_processing(task_id, upload_path, frame_count, smart)
+        vp.start_processing(task_id, upload_path, frame_count, smart,
+                            crop_options)
     except Exception as exc:
         tm.fail_task(task_id, f'无法启动处理：{exc}')
         return jsonify({'error': '服务繁忙，请稍后重试'}), 503

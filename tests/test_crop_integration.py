@@ -1,0 +1,164 @@
+"""Integration tests: crop_cuvette upload option through the whole pipeline.
+
+Uses a fake detector (fixed box / no detections) so the tests do not
+depend on model availability; the real model's numerics are covered by
+tests/test_cuvette_detector.py and the ultralytics cross-validation.
+"""
+import io
+import json
+import os
+import time
+import zipfile
+
+import numpy as np
+import pytest
+
+from conftest import make_video
+from app.services.cuvette_detector import Detection
+
+BOX = (40, 60, 160, 280)
+
+
+class FakeDetector:
+    def __init__(self, box=BOX):
+        self.box = box
+
+    def detect(self, bgr):
+        if self.box is None:
+            return []
+        return [Detection('Cuvette', 0.93, self.box)]
+
+
+def _upload(client, video_path, n=5, crop='true', crop_class=None):
+    data = {
+        'video': (io.BytesIO(open(video_path, 'rb').read()),
+                  os.path.basename(video_path)),
+        'frame_count': str(n),
+        'smart_selection': 'true',
+        'crop_cuvette': crop,
+    }
+    if crop_class:
+        data['crop_class'] = crop_class
+    return client.post('/api/upload', data=data,
+                       content_type='multipart/form-data')
+
+
+def _run_to_completion(app, tid):
+    ext = app.extensions['frame_extractor']
+    ext.processor.wait_task(tid, 90)
+    return ext.task_manager.get_task(tid)
+
+
+def test_crop_creates_cropped_files_and_zip_entries(
+        tmp_path, settings, app, monkeypatch):
+    ext = app.extensions['frame_extractor']
+    monkeypatch.setattr(ext.processor, '_get_detector',
+                        lambda: FakeDetector(BOX))
+    video = make_video(str(tmp_path / 'seg.mp4'))
+    resp = _upload(app.test_client(), video, n=5)
+    assert resp.status_code == 202, resp.get_json()
+    task = _run_to_completion(app, resp.get_json()['task_id'])
+    assert task['status'] == 'completed', task.get('error')
+
+    result = task['result']
+    n_frames = result['frames']['count']
+    assert n_frames >= 3
+    assert result['crops']['count'] == n_frames
+    assert result['crops']['files'] == result['frames']['files']
+
+    # cropped files on disk, same name under crops/
+    crop_dir = os.path.join(settings.frame_folder, task['task_id'], 'crops')
+    for name in result['crops']['files'][:2]:
+        assert os.path.isfile(os.path.join(crop_dir, name))
+
+    # ZIP contains crops/ entries + metadata crop section
+    archive = os.path.join(settings.archive_folder,
+                           result['archive']['filename'])
+    with zipfile.ZipFile(archive) as zf:
+        names = zf.namelist()
+        meta = json.loads(zf.read('metadata.json'))
+    for name in result['crops']['files']:
+        assert f'crops/{name}' in names
+    assert meta['crop']['enabled'] is True
+    assert meta['crop']['class'] == 'Cuvette'
+    assert meta['crop']['crop_files'] == result['crops']['files']
+    assert meta['crop']['missed_source_frames'] == []
+
+    # the crop actually cropped: smaller image than the source frame
+    frame0 = result['frames']['files'][0]
+    import cv2
+    with open(os.path.join(settings.frame_folder, task['task_id'],
+                           frame0), 'rb') as f:
+        orig = cv2.imdecode(np.frombuffer(f.read(), np.uint8), cv2.IMREAD_COLOR)
+    with open(os.path.join(crop_dir, frame0), 'rb') as f:
+        crop = cv2.imdecode(np.frombuffer(f.read(), np.uint8), cv2.IMREAD_COLOR)
+    assert 0 < crop.shape[0] < orig.shape[0]
+    assert 0 < crop.shape[1] < orig.shape[1]
+
+
+def test_crop_solution_class_selected(tmp_path, settings, app, monkeypatch):
+    class SolutionOnly:
+        def detect(self, bgr):
+            return [Detection('Solution', 0.9, (30, 30, 260, 420))]
+
+    ext = app.extensions['frame_extractor']
+    monkeypatch.setattr(ext.processor, '_get_detector',
+                        lambda: SolutionOnly())
+    video = make_video(str(tmp_path / 'seg2.mp4'))
+    resp = _upload(app.test_client(), video, n=3, crop_class='Solution')
+    assert resp.status_code == 202
+    task = _run_to_completion(app, resp.get_json()['task_id'])
+    assert task['status'] == 'completed', task.get('error')
+    assert task['result']['crops']['count'] == task['result']['frames']['count']
+    archive = os.path.join(settings.archive_folder,
+                           task['result']['archive']['filename'])
+    with zipfile.ZipFile(archive) as zf:
+        meta = json.loads(zf.read('metadata.json'))
+    assert meta['crop']['class'] == 'Solution'
+
+
+def test_crop_miss_keeps_originals_and_warns(
+        tmp_path, settings, app, monkeypatch):
+    ext = app.extensions['frame_extractor']
+    monkeypatch.setattr(ext.processor, '_get_detector',
+                        lambda: FakeDetector(None))
+    video = make_video(str(tmp_path / 'seg3.mp4'))
+    resp = _upload(app.test_client(), video, n=4)
+    assert resp.status_code == 202
+    task = _run_to_completion(app, resp.get_json()['task_id'])
+    assert task['status'] == 'completed', task.get('error')
+    result = task['result']
+    assert result['crops']['count'] == 0
+    assert result['frames']['count'] == 4          # originals intact
+    assert any('未检出' in w for w in result['warnings'])
+    archive = os.path.join(settings.archive_folder, result['archive']['filename'])
+    with zipfile.ZipFile(archive) as zf:
+        names = zf.namelist()
+    assert not any(n.startswith('crops/') for n in names)
+
+
+def test_crop_disabled_by_default(tmp_path, settings, app):
+    video = make_video(str(tmp_path / 'seg4.mp4'))
+    resp = _upload(app.test_client(), video, n=3, crop='false')
+    assert resp.status_code == 202
+    task = _run_to_completion(app, resp.get_json()['task_id'])
+    assert task['status'] == 'completed', task.get('error')
+    assert 'crops' not in task['result'] or \
+        task['result']['crops']['count'] == 0
+
+
+def test_invalid_crop_class_rejected_400(tmp_path, settings, app):
+    video = make_video(str(tmp_path / 'seg5.mp4'))
+    resp = _upload(app.test_client(), video, n=3, crop_class='CuvetteXX')
+    assert resp.status_code == 400
+    assert 'Cuvette' in resp.get_json()['error']
+
+
+def test_crop_without_model_fails_fast_at_upload(
+        tmp_path, settings, app, monkeypatch):
+    monkeypatch.setattr(settings, 'cuvette_model_path',
+                        str(tmp_path / 'missing.onnx'))
+    video = make_video(str(tmp_path / 'seg6.mp4'))
+    resp = _upload(app.test_client(), video, n=3)
+    assert resp.status_code == 400
+    assert '模型' in resp.get_json()['error']

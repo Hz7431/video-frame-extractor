@@ -29,6 +29,7 @@ from ..utils.validation import (
 )
 from .task_manager import TaskManager, TaskStatus
 from .frame_selector import SmartFrameSelector
+from .cuvette_detector import best_of_class, expand_box
 
 logger = logging.getLogger(__name__)
 
@@ -49,9 +50,23 @@ class VideoProcessor:
         self._cancel_flags = {}   # type: Dict[str, bool]
         self._threads = {}       # type: Dict[str, threading.Thread]
         self._lock = threading.Lock()
+        self._detector = None
+        self._detector_lock = threading.Lock()
+
+    def _get_detector(self):
+        """Lazy cuvette detector (12MB model copy + net init ~1s)."""
+        with self._detector_lock:
+            if self._detector is None:
+                from .cuvette_detector import CuvetteDetector
+                self._detector = CuvetteDetector(
+                    self.settings.cuvette_model_path,
+                    conf_thres=self.settings.crop_conf_threshold,
+                    iou_thres=self.settings.crop_iou_threshold)
+            return self._detector
 
     # ----- public API --------------------------------------------------
-    def start_processing(self, task_id, upload_path, frame_count, smart=True):
+    def start_processing(self, task_id, upload_path, frame_count, smart=True,
+                         crop_options=None):
         with self._lock:
             if task_id in self._threads:
                 logger.warning(f'Task {task_id} already running')
@@ -59,7 +74,7 @@ class VideoProcessor:
             self._cancel_flags[task_id] = False
             thread = threading.Thread(
                 target=self._worker,
-                args=(task_id, upload_path, frame_count, smart),
+                args=(task_id, upload_path, frame_count, smart, crop_options),
                 daemon=True)
             self._threads[task_id] = thread
         thread.start()
@@ -128,7 +143,8 @@ class VideoProcessor:
             return cv2.imdecode(np.frombuffer(f.read(), np.uint8),
                                 cv2.IMREAD_COLOR)
 
-    def _worker(self, task_id, upload_path, target_count, smart):
+    def _worker(self, task_id, upload_path, target_count, smart,
+                crop_options=None):
         # KeyboardInterrupt is used as an internal cancellation signal so
         # it cannot be confused with a processing error.
         tm = self.task_manager
@@ -266,7 +282,7 @@ class VideoProcessor:
                     saved.append(name)
                     timestamps.append(round(by_idx[idx].timestamp, 3))
                     source_frames.append(idx)
-                    progress = 70 + 22 * len(saved) / len(chosen)
+                    progress = 70 + 8 * len(saved) / len(chosen)
                     tm.update_progress(task_id, progress,
                                        f'导出图片 {len(saved)}/{len(chosen)}...',
                                        frames_extracted=len(saved))
@@ -275,6 +291,65 @@ class VideoProcessor:
             cap = None
             if not saved:
                 raise FrameExtractionError('没有成功导出任何图片')
+
+            # ---- Optional YOLO cuvette crop (highest-confidence box of
+            # the requested class, expanded by crop_margin; frames with
+            # no detection keep the original image and are reported).
+            crop_files = []  # type: List[str]
+            crop_misses = []  # type: List[int]
+            crop_meta = None
+            crop_result = None
+            warnings = list(selection.warnings)
+            if crop_options:
+                self._check_cancel(task_id)
+                crop_class = crop_options['class_name']
+                crop_display = '比色皿' if crop_class == 'Cuvette' else '溶液'
+                tm.update_progress(task_id, 80,
+                                   f'识别并裁剪{crop_display}区域...',
+                                   force=True)
+                detector = self._get_detector()
+                crop_dir = os.path.join(frame_dir, 'crops')
+                os.makedirs(crop_dir, exist_ok=True)
+                for i, name in enumerate(saved):
+                    self._check_cancel(task_id)
+                    img = self._read_jpeg(os.path.join(frame_dir, name))
+                    if img is None:
+                        raise FrameExtractionError(
+                            f'裁剪阶段读取图片失败: {name}')
+                    best = best_of_class(detector.detect(img), crop_class)
+                    if best is not None:
+                        x1, y1, x2, y2 = expand_box(
+                            best.box, img.shape, s.crop_margin)
+                    if best is None or x2 - x1 < s.crop_min_side \
+                            or y2 - y1 < s.crop_min_side:
+                        crop_misses.append(source_frames[i])
+                        continue
+                    crop = img[y1:y2, x1:x2]
+                    if not self._write_jpeg(os.path.join(crop_dir, name),
+                                            crop, s.frame_quality):
+                        raise FrameExtractionError(f'裁剪图写入失败: {name}')
+                    crop_files.append(name)
+                    tm.update_progress(
+                        task_id, 80 + 10 * (i + 1) / len(saved),
+                        f'识别并裁剪 {i + 1}/{len(saved)}...')
+                if crop_misses:
+                    warnings.append(
+                        f'{len(crop_misses)} 张图片未检出{crop_display}区域，'
+                        '已保留原图（crops/ 中不含这些图片）')
+                crop_meta = {
+                    'enabled': True,
+                    'class': crop_class,
+                    'margin': s.crop_margin,
+                    'model': 'cuvette.onnx (YOLOv8n)',
+                    'crop_files': crop_files,
+                    'missed_source_frames': crop_misses,
+                }
+                crop_result = {
+                    'count': len(crop_files),
+                    'files': crop_files,
+                    'directory': f'{task_id}/crops',
+                    'class': crop_class,
+                }
 
             # ---- Thumbnail from the first saved frame
             thumb = self._read_jpeg(os.path.join(frame_dir, saved[0]))
@@ -305,15 +380,20 @@ class VideoProcessor:
                 'extraction_time': datetime.now().isoformat(),
                 'smart_selection_enabled': smart,
                 'selection_mode': selection.mode,
-                'warnings': selection.warnings,
+                'warnings': warnings,
                 'frame_timestamps': timestamps,
                 'frame_files': saved,
                 'frame_source_frames': source_frames,
                 'filename_pattern': '<video-stem>_<S>s<F>f_<NNN>.jpg (ASCII-only)',
             }
+            if crop_meta is not None:
+                metadata['crop'] = crop_meta
             with zipfile.ZipFile(tmp_archive, 'w', zipfile.ZIP_DEFLATED) as zf:
                 for name in saved:
                     zf.write(os.path.join(frame_dir, name), name)
+                for name in crop_files:
+                    zf.write(os.path.join(frame_dir, 'crops', name),
+                             f'crops/{name}')
                 zf.writestr('metadata.json',
                             json.dumps(metadata, ensure_ascii=False, indent=2))
             final_archive = os.path.join(s.archive_folder, archive_name)
@@ -344,9 +424,11 @@ class VideoProcessor:
                     'size_mb': round(size / (1024 * 1024), 2),
                 },
                 'thumbnail': 'thumb.jpg',
-                'warnings': selection.warnings,
+                'warnings': warnings,
                 'selection_mode': selection.mode,
             }
+            if crop_result is not None:
+                result['crops'] = crop_result
             self.task_manager.complete_task(task_id, result)
             committed = True
 

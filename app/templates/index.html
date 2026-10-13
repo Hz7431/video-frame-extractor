@@ -90,6 +90,30 @@
                         <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
                     </label>
                 </div>
+
+                <!-- YOLO Cuvette Crop -->
+                <div id="crop-option-block" class="p-4 bg-gray-50 rounded-xl">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <label class="text-sm font-medium text-gray-700">
+                                <i class="fas fa-crop-alt mr-1 text-emerald-600"></i>自动裁剪比色皿（YOLO）
+                            </label>
+                            <p class="text-xs text-gray-500 mt-1">识别并裁剪出目标区域，裁剪图存入 ZIP 的 crops/ 文件夹，可直接用于训练</p>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer">
+                            <input type="checkbox" id="crop-cuvette" class="sr-only peer">
+                            <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
+                        </label>
+                    </div>
+                    <div id="crop-class-row" class="hidden mt-3 flex items-center gap-3">
+                        <label class="text-xs font-medium text-gray-600">裁剪对象</label>
+                        <select id="crop-class" class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-400 focus:border-emerald-400">
+                            <option value="Cuvette" selected>比色皿（整体）</option>
+                            <option value="Solution">溶液（液面区域）</option>
+                        </select>
+                        <span class="text-xs text-gray-400">识别不到的帧保留原图并在结果中提示</span>
+                    </div>
+                </div>
             </div>
 
             <!-- Info tips -->

@@ -16,6 +16,7 @@
 **自校准一致性门**：段内以 medoid 帧为模板，门限由该视频数据自动标定（中位数 − k·MAD），无需手工调参；全局用灰度直方图 + 边缘密度做"场景族"弱门，只剔除黑屏 / 地面 / 人脸等非样品画面。稳定段检测同时参考灰度结构与饱和像素色相，**同机位溶液变色也会切开稳定段**（变色瞬间不入选）。**同一段停留内的多张近似帧全部保留**——它们是同一样品的多张训练照片；只按源帧号去重，不做视觉近重复坍缩。模糊 / 抖动 / 过渡帧不计入，因此当清晰稳定帧总数少于请求数时，按实际数量交付并明确告知（结果页、历史详情、metadata 三处标注目标数与实际数）。
 
 ### 2. 用户体验
+- 🧪 **YOLO 自动裁剪比色皿（可选）**：内置 YOLOv8n 检测模型（OpenCV DNN 推理，零新增依赖），勾选后自动识别并裁剪 **比色皿（Cuvette）** 或 **溶液（Solution，液面区域）**，裁剪图与原图同名存入 ZIP 的 `crops/` 子文件夹，可直接作为训练图片使用；识别不到的帧保留原图并在结果与 metadata 中明确列出，绝不丢图
 - 🎞️ **多视频批量处理**：文件选择框可一次勾选多个视频（或拖入多个），列出文件清单后一键批量提交
 - 📤 **顺序上传 + 自动排队**：视频依次上传，每个上传后立即入队，逐行显示上传/处理进度，可单独取消某个视频
 - 📊 **批量结果总览**：结束后汇总成功/失败/取消数量与总帧数；**一键下载全部**为一个合并 ZIP（每个视频一个子文件夹，含各自 metadata.json，另附 batch_summary.json），也可对每个视频单独查看帧画廊、下载独立 ZIP；单个视频损坏不影响整批
@@ -151,7 +152,7 @@ video-frame-extractor/
 ├── requirements-dev.txt
 ├── VideoFrameExtractor.spec       # PyInstaller 打包配置（构建单文件 exe）
 ├── conftest.py                  # 共享合成视频夹具
-├── tests/                       # pytest 测试（124 个用例）
+├── tests/                       # pytest 测试（143 个用例）
 ├── run.py                       # 启动脚本
 └── README.md
 ```
@@ -192,14 +193,52 @@ video-frame-extractor/
 | `video` | File | 是 | 视频文件（mp4/avi/mov/mkv/webm/flv/wmv，≤500MB） |
 | `frame_count` | int | 否 | 提取帧数，默认 20，范围 1-500 |
 | `smart_selection` | bool | 否 | 智能筛选，默认 true |
+| `crop_cuvette` | bool | 否 | 开启 YOLO 比色皿裁剪，默认 false；开启但服务器无模型文件时返回 400 |
+| `crop_class` | str | 否 | 裁剪对象：`Cuvette`（比色皿整体，默认）或 `Solution`（溶液液面区域）；仅 `crop_cuvette=true` 时生效，其他值返回 400 |
 
 ### 任务状态
 
 `pending`（排队中）→ `processing` → `analyzing` → `extracting` → `packaging` → `completed`；任意阶段可 `cancelled`；异常 → `failed`（含失败原因）；服务重启中断 → `failed`（"服务重启导致任务中断，请重新上传视频"）。
 
+## 🧪 比色皿检测模型（YOLO 裁剪）
+
+内置模型为用户训练的 **YOLOv8n**（`app/models/cuvette.onnx`，12MB，由 `cuvette_train/weights/best.pt` 以 opset 12 导出），类别 `{0: 'Cuvette', 1: 'Solution'}`。
+
+推理走 **OpenCV DNN**（`opencv-python-headless` 自带），**不引入 torch / ultralytics / onnxruntime**，因此 exe 体积只增加约 12MB。该实现已在 8 张真实帧上与 ultralytics PyTorch 结果逐框比对：同类同框，Cuvette 最优框 IoU ≥ 0.90，置信度差 ≤ 0.02。
+
+| 换模型的方式 | 适用场景 | 是否需要重新打包 exe |
+|-------------|---------|-------------------|
+| 设环境变量 `CUVETTE_MODEL=D:\path\to\新模型.onnx` | 临时换模型测试 | 否 |
+| 直接用 `python run.py` 开发时替换 `app/models/cuvette.onnx` | 开发调试 | 否 |
+| 重训后替换 `app/models/cuvette.onnx` 再重新打包 | 分发给同事/其他机器 | 是 |
+
+从 `.pt` 重新导出 ONNX：
+
+```bash
+python -c "from ultralytics import YOLO; YOLO(r'path\to\best.pt').export(format='onnx', imgsz=640, opset=12, simplify=True)"
+# 把导出的 best.onnx 复制为 app/models/cuvette.onnx
+```
+
+**注意事项**
+
+- 检出率取决于阈值 `crop_conf_threshold`（默认 0.35）。实测手机实拍视频里大量帧的置信度在 0.26~0.48 之间，若发现漏检多可降到 0.25，误检多则升到 0.5；
+- 拍到画面边缘、被手遮挡或严重侧视的比色皿容易漏检——这类帧会保留原图并在结果页与 metadata 中列出，不会静默丢图；
+- 裁剪图默认外扩 8%（`crop_margin`），避免切到皿壁；小于 `crop_min_side`（32px）的检出框视为误检丢弃；
+- 模型加载耗时约 1 秒（12MB 文件复制 + 网络初始化），只在首次启用裁剪时发生，之后进程内复用；并发任务共用一把锁，串行推理。
+
 ## 📦 下载内容
 
-ZIP 内含按时间顺序命名的图片 + `metadata.json`。
+ZIP 内含按时间顺序命名的图片 + `metadata.json`。开启比色皿裁剪时额外含 `crops/` 子文件夹（裁剪图与原图同名；未检出目标区域的帧不进入 `crops/`，其原图仍保留在根目录），`metadata.json` 的 `crop` 字段记录裁剪对象、margin、裁剪图列表与未检出帧的源帧号：
+
+```
+frames_xxxxxxxx.zip
+├── cuvette-01_00s0012f_001.jpg       # 原图（智能筛选后的完整画面）
+├── ...
+├── crops/
+│   ├── cuvette-01_00s0012f_001.jpg   # 裁剪出的比色皿区域，可直接作为训练图片
+│   └── ...
+└── metadata.json
+```
 
 **图片命名规则（纯英文/ASCII）**：`<视频名前缀>_<秒数>s<源视频帧号>f_<序号>.jpg`。例如视频 `cuvette-01.mp4` 的第 7 张导出图位于第 83 秒、对应源视频第 2490 帧，导出为 `cuvette-01_083s2490f_007.jpg`。
 
@@ -245,6 +284,11 @@ frames_batch_20261010_164636.zip
 | `candidate_floor` / `candidate_multiplier` / `candidate_cap` | 120 / 10 / 600 | 采样密度参数 |
 | `stable_coverage_ratio` | 0.30 | 稳定覆盖比分流阈值 |
 | `motion_penalty` | 0.35 | 扫拍模式运动惩罚权重 |
+| `cuvette_model_path` | `app/models/cuvette.onnx` | YOLO 比色皿识别模型（环境变量 `CUVETTE_MODEL` 可指向重训后的新模型，无需改代码） |
+| `crop_conf_threshold` | 0.35 | 裁剪检测置信度阈值（检出率低可降到 0.25，误检多可升到 0.5） |
+| `crop_iou_threshold` | 0.45 | 裁剪检测 NMS IoU 阈值 |
+| `crop_margin` | 0.08 | 裁剪框向外扩展比例（按检测框自身宽高的 8%） |
+| `crop_min_side` | 32 | 裁剪图最小边长（像素），过小的检出框视为误检丢弃 |
 | `max_concurrent_tasks` | 3 | 最大并行处理任务数 |
 | `progress_save_interval` | 1.0 | 进度落盘间隔（秒） |
 
@@ -262,7 +306,7 @@ frames_batch_20261010_164636.zip
 ## 🧪 测试
 
 ```bash
-python -m pytest -v        # 124 个用例：单元（校验/事务/状态机/选帧/启动工具）+ API（含多视频批量/合并 ZIP）+ 端到端
+python -m pytest -v        # 143 个用例：单元（校验/事务/状态机/选帧/启动工具/比色皿检测）+ API（含多视频批量/合并 ZIP/裁剪校验）+ 端到端（含裁剪集成）
 ```
 
 端到端覆盖：稳定段视频只选稳定帧、停留段内多帧足量保留、稳定帧不足请求数时按实际数量交付并带警告、扫拍视频 sweep 模式、**多视频批量提交（并发+排队，每任务独立 ZIP）、一键合并 ZIP（按视频分子文件夹）与批量中单个视频失败隔离**、API 取消清理全部目录、模拟重启恢复（中断任务标记失败 + 孤儿清理 + 已完成任务保留）、ZIP 内容校验。

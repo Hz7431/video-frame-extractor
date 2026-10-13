@@ -18,6 +18,8 @@ document.addEventListener('DOMContentLoaded', () => {
         frameCountSlider: $('frame-count-slider'), frameCountInput: $('frame-count-input'),
         frameEstimate: $('frame-estimate'),
         smartSelection: $('smart-selection'), startBtn: $('start-processing-btn'),
+        cropCuvette: $('crop-cuvette'), cropClassRow: $('crop-class-row'),
+        cropClass: $('crop-class'),
         cancelBtn: $('cancel-processing-btn'),
         uploadSection: $('upload-section'), processingSection: $('processing-section'),
         resultSection: $('result-section'), errorSection: $('error-section'),
@@ -73,6 +75,16 @@ document.addEventListener('DOMContentLoaded', () => {
     els.frameCountSlider.addEventListener('input', () => {
         els.frameCountInput.value = els.frameCountSlider.value;
     });
+
+    // ---- YOLO cuvette crop toggle ----
+    els.cropCuvette.addEventListener('change', () => {
+        els.cropClassRow.classList.toggle('hidden', !els.cropCuvette.checked);
+    });
+    function cropFormFields(form) {
+        const on = els.cropCuvette.checked;
+        form.append('crop_cuvette', on ? 'true' : 'false');
+        if (on) form.append('crop_class', els.cropClass.value);
+    }
     els.frameCountInput.addEventListener('input', () => {
         let v = parseInt(els.frameCountInput.value, 10) || 20;
         v = Math.max(1, Math.min(HARD_MAX_FRAMES, v));
@@ -232,6 +244,7 @@ document.addEventListener('DOMContentLoaded', () => {
         form.append('video', file);
         form.append('frame_count', frameCount);
         form.append('smart_selection', smart ? 'true' : 'false');
+        cropFormFields(form);
 
         xhr = new XMLHttpRequest();
         xhr.open('POST', apiUrl('/api/upload'));
@@ -338,6 +351,11 @@ document.addEventListener('DOMContentLoaded', () => {
             els.resultSummary.textContent =
                 `已从 ${task.video_filename} 提取 ${r.frames.count} 张图片`;
         }
+        if (r.crops && r.crops.count > 0) {
+            const label = (r.crops.class === 'Solution') ? '溶液' : '比色皿';
+            els.resultSummary.textContent +=
+                `，其中 ${r.crops.count} 张已自动裁剪${label}区域（ZIP 内 crops/ 文件夹）`;
+        }
         $('stat-frames').textContent = r.frames.count;
         $('stat-duration').textContent = formatDuration(r.video_info.duration);
         $('stat-resolution').textContent = r.video_info.resolution;
@@ -407,6 +425,7 @@ document.addEventListener('DOMContentLoaded', () => {
             form.append('video', item.file);
             form.append('frame_count', frameCount);
             form.append('smart_selection', smart ? 'true' : 'false');
+            cropFormFields(form);
             batchXhr = new XMLHttpRequest();
             batchXhr.open('POST', apiUrl('/api/upload'));
             batchXhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');

@@ -71,10 +71,23 @@ class Settings:
     max_concurrent_tasks: int = 3
     progress_save_interval: float = 1.0
 
+    # Cuvette crop (YOLOv8 ONNX via cv2.dnn; zero extra dependencies).
+    # Model ships with the app (app/models/cuvette.onnx); CUVETTE_MODEL
+    # env var can point to a retrained model without code changes.
+    cuvette_model_path: str = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'models', 'cuvette.onnx')
+    crop_conf_threshold: float = 0.35
+    crop_iou_threshold: float = 0.45
+    crop_margin: float = 0.08
+    crop_min_side: int = 32
+
     def __post_init__(self):
         if not self.data_folder:
             self.data_folder = os.environ.get('DATA_FOLDER',
                                               os.path.join(BASE_DIR, 'data'))
+        env_model = os.environ.get('CUVETTE_MODEL')
+        if env_model:
+            self.cuvette_model_path = env_model
         self.upload_folder = os.path.join(self.data_folder, 'uploads')
         self.video_folder = os.path.join(self.data_folder, 'videos')
         self.frame_folder = os.path.join(self.data_folder, 'frames')
