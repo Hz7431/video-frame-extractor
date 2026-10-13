@@ -4,10 +4,33 @@ All paths/limits/algorithm constants live here so the blueprint can be
 embedded into an existing Flask system with a single override dict.
 """
 import os
+import sys
 from dataclasses import dataclass, fields
 from typing import Any, Dict, Optional, Tuple
 
-BASE_DIR = os.path.abspath(os.path.dirname(os.path.dirname(__file__)))
+
+def resolve_base_dir(frozen: Optional[bool] = None,
+                     executable: Optional[str] = None,
+                     module_file: Optional[str] = None) -> str:
+    """
+    Return the directory user data should live next to.
+
+    Unfrozen: the project root (parent of the ``app`` package), derived
+    from this module's ``__file__``.
+    Frozen (PyInstaller): the directory containing the executable.  Under
+    onefile freezing ``__file__`` points into the temporary ``_MEIPASS``
+    extraction dir, which is wiped on exit - data must not go there.
+    """
+    if frozen is None:
+        frozen = bool(getattr(sys, 'frozen', False))
+    if frozen:
+        exe = executable or sys.executable
+        return os.path.dirname(os.path.abspath(exe))
+    here = module_file or __file__
+    return os.path.abspath(os.path.dirname(os.path.dirname(here)))
+
+
+BASE_DIR = resolve_base_dir()
 
 
 @dataclass
