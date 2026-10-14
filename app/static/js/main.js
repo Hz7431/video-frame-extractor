@@ -29,6 +29,12 @@ document.addEventListener('DOMContentLoaded', () => {
         batchProcessingList: $('batch-processing-list'), batchCancelBtn: $('batch-cancel-btn'),
         batchResultSummary: $('batch-result-summary'), batchResultList: $('batch-result-list'),
         batchDownloadAllBtn: $('batch-download-all-btn'),
+        batchFlat: $('batch-flat'),
+        batchPackProgress: $('batch-pack-progress'),
+        batchPackMessage: $('batch-pack-message'),
+        batchPackPercent: $('batch-pack-percent'),
+        batchPackBar: $('batch-pack-bar'),
+        batchDownloadAllLabel: $('batch-download-all-label'),
         batchNewBtn: $('batch-new-btn'),
         progressBar: $('progress-bar'), progressPercent: $('progress-percent'),
         progressEta: $('progress-eta'), processingTitle: $('processing-title'),
@@ -75,6 +81,15 @@ document.addEventListener('DOMContentLoaded', () => {
     els.frameCountSlider.addEventListener('input', () => {
         els.frameCountInput.value = els.frameCountSlider.value;
     });
+
+    // ---- export layout toggle (flat folder vs grouped by video) ----
+    function syncBatchLabel() {
+        els.batchDownloadAllLabel.textContent = els.batchFlat.checked
+            ? '\u4e00\u952e\u4e0b\u8f7d\u5168\u90e8\uff08\u5408\u5e76 ZIP\uff0c\u56fe\u7247\u5168\u90e8\u653e\u5728\u540c\u4e00\u4e2a\u6587\u4ef6\u5939\uff09'
+            : '\u4e00\u952e\u4e0b\u8f7d\u5168\u90e8\uff08\u5408\u5e76 ZIP\uff0c\u6309\u89c6\u9891\u5206\u5b50\u6587\u4ef6\u5939\uff09';
+    }
+    els.batchFlat.addEventListener('change', syncBatchLabel);
+    syncBatchLabel();
 
     // ---- YOLO cuvette crop toggle ----
     els.cropCuvette.addEventListener('change', () => {
@@ -655,8 +670,91 @@ document.addEventListener('DOMContentLoaded', () => {
         if (it && it.taskId) openGallery(it.taskId);
     });
 
-    // One-click download: one combined zip with a subfolder per video.
+    // ---- One-click download: background ZIP job with progress --------
+    // Repeat clicks cannot create duplicate zips: the button is disabled
+    // while a job is live, and the server also dedupes by task id set.
+    let packJobId = null;
+    let packPollTimer = null;
+
+    function packBusy(on) {
+        els.batchDownloadAllBtn.disabled = on;
+        els.batchFlat.disabled = on;
+    }
+
+    function renderPackProgress(st) {
+        els.batchPackMessage.textContent = st.message || '正在打包...';
+        const pct = st.percent || 0;
+        els.batchPackPercent.textContent = Math.round(pct) + '%';
+        els.batchPackBar.style.width = pct + '%';
+    }
+
+    async function pollPack(jobId) {
+        for (;;) {
+            let st;
+            try {
+                st = await apiFetch('/api/batch/pack/' + jobId);
+            } catch (err) {
+                els.batchPackProgress.classList.add('hidden');
+                packBusy(false);
+                Toast.error('打包状态查询失败：' + (err.message || err));
+                return;
+            }
+            renderPackProgress(st);
+            if (st.status === 'done') {
+                clearInterval(packPollTimer);
+                packPollTimer = null;
+                els.batchPackPercent.textContent = '100%';
+                const a = document.createElement('a');
+                a.href = apiUrl(st.download_url);
+                a.rel = 'noopener';
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                Toast.success(st.message || '打包完成，已开始下载');
+                setTimeout(() => {
+                    els.batchPackProgress.classList.add('hidden');
+                    packBusy(false);
+                }, 1500);
+                return;
+            }
+            if (st.status === 'error' || st.status === 'cancelled') {
+                clearInterval(packPollTimer);
+                packPollTimer = null;
+                els.batchPackProgress.classList.add('hidden');
+                packBusy(false);
+                Toast.error(st.error || '打包失败');
+                return;
+            }
+            await new Promise((r) => setTimeout(r, 600));
+        }
+    }
+
+    async function startPack(ids) {
+        packBusy(true);
+        els.batchPackProgress.classList.remove('hidden');
+        els.batchPackBar.style.width = '0%';
+        els.batchPackPercent.textContent = '0%';
+        els.batchPackMessage.textContent = '正在提交打包任务...';
+        const flat = els.batchFlat.checked ? '1' : '0';
+        try {
+            const r = await apiFetch('/api/batch/pack?task_ids=' + ids.join(',')
+                + '&flat=' + flat, { method: 'GET' });
+            packJobId = r.job_id;
+            renderPackProgress({ percent: 0, message: '开始打包...' });
+            if (packPollTimer) clearInterval(packPollTimer);
+            packPollTimer = setInterval(() => pollPack(packJobId), 400);
+        } catch (err) {
+            els.batchPackProgress.classList.add('hidden');
+            packBusy(false);
+            Toast.error('打包失败：' + (err.message || err));
+        }
+    }
+
     els.batchDownloadAllBtn.addEventListener('click', () => {
+        if (packJobId && packPollTimer) {
+            Toast.info('正在打包中，请稍候（不会重复生成压缩包）');
+            return;
+        }
         const ids = batchItems
             .filter((it) => it.status === 'completed' && it.taskId)
             .map((it) => it.taskId);
@@ -664,12 +762,7 @@ document.addEventListener('DOMContentLoaded', () => {
             Toast.error('没有可下载的成功任务');
             return;
         }
-        const a = document.createElement('a');
-        a.href = apiUrl('/api/batch/download?task_ids=' + ids.join(','));
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        startPack(ids);
     });
 
     function persistBatch() {
@@ -732,6 +825,10 @@ document.addEventListener('DOMContentLoaded', () => {
         currentTaskId = null;
         batchItems = [];
         batchCancelled = false;
+        if (packPollTimer) { clearInterval(packPollTimer); packPollTimer = null; }
+        packJobId = null;
+        if (els.batchPackProgress) els.batchPackProgress.classList.add('hidden');
+        packBusy(false);
         localStorage.removeItem(ACTIVE_TASK_KEY);
         localStorage.removeItem(BATCH_TASKS_KEY);
         stopPolling();

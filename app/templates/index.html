@@ -278,11 +278,47 @@
             <h3 class="text-xl font-semibold text-gray-800">批量处理结束</h3>
             <p id="batch-result-summary" class="text-gray-500 mt-1 text-sm"></p>
         </div>
+        <!-- Layout option: flat single folder vs grouped by video -->
+        <div class="p-4 bg-gray-50 rounded-xl mb-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <label class="text-sm font-medium text-gray-700">
+                        <i class="fas fa-folder-open mr-1 text-primary-500"></i>图片放在同一个文件夹
+                    </label>
+                    <p class="text-xs text-gray-500 mt-1">
+                        开启：所有图片平铺在同一目录（重名自动加序号）；
+                        关闭：按视频自动分子文件夹，便于追溯来源
+                    </p>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer">
+                    <input type="checkbox" id="batch-flat" class="sr-only peer" checked>
+                    <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
+                </label>
+            </div>
+        </div>
+
         <button type="button" id="batch-download-all-btn"
-                class="w-full bg-primary-500 hover:bg-primary-600 text-white py-3 rounded-xl font-medium transition-colors flex items-center justify-center space-x-2 mb-4">
+                class="w-full bg-primary-500 hover:bg-primary-600 disabled:bg-gray-300 disabled:cursor-not-allowed text-white py-3 rounded-xl font-medium transition-colors flex items-center justify-center space-x-2 mb-4">
             <i class="fas fa-file-archive"></i>
-            <span>一键下载全部（合并 ZIP，按视频分子文件夹）</span>
+            <span id="batch-download-all-label">一键下载全部（合并 ZIP）</span>
         </button>
+
+        <!-- Packaging progress -->
+        <div id="batch-pack-progress" class="hidden p-4 bg-gray-50 rounded-xl mb-4">
+            <div class="flex items-center justify-between text-sm mb-2">
+                <span class="text-gray-600">
+                    <i class="fas fa-spinner fa-spin mr-1 text-primary-500"></i>
+                    <span id="batch-pack-message">正在打包...</span>
+                </span>
+                <span id="batch-pack-percent" class="font-medium text-gray-700">0%</span>
+            </div>
+            <div class="w-full h-2 bg-gray-200 rounded-full overflow-hidden">
+                <div id="batch-pack-bar" class="h-full bg-primary-500 rounded-full transition-all duration-200" style="width:0%"></div>
+            </div>
+            <p class="text-xs text-gray-400 mt-2">
+                正在后台压缩，已完成的压缩包不会重复生成，请勿关闭页面
+            </p>
+        </div>
         <div id="batch-result-list" class="space-y-3 mb-6"></div>
         <button type="button" id="batch-new-btn"
                 class="w-full text-gray-500 hover:text-primary-600 py-2 transition-colors text-sm">

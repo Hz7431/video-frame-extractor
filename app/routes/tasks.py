@@ -104,14 +104,119 @@ def list_frames(task_id):
     })
 
 
+@frame_extractor_bp.route('/api/batch/pack', methods=['GET', 'POST'])
+def start_batch_pack():
+    """Submit (or reuse) a background batch-packaging job.
+
+    Query/form: ``task_ids=<id>,<id>,...`` and optional ``flat=1`` to put
+    every image in ONE folder instead of one subfolder per video.
+
+    Returns ``{job_id, status, percent, total, reuse}``.  Submitting the
+    same ids again returns the same job (single-flight) so repeated
+    clicks cannot produce duplicate ZIPs.
+    """
+    ext = get_extension()
+    raw = request.values.get('task_ids', '')
+    ids = []
+    for part in raw.split(','):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            validate_task_id(part)
+        except ValueError:
+            abort(400)
+        if part not in ids:
+            ids.append(part)
+    if not ids:
+        abort(400)
+
+    # Validate up-front so obvious problems fail before a thread starts.
+    for tid in ids:
+        task = ext.task_manager.get_task(tid)
+        if not task:
+            abort(404)
+        if task['status'] != TaskStatus.COMPLETED:
+            abort(409)
+
+    from ..services.batch_packager import normalize_flat
+    flat = normalize_flat(request.values.get('flat'))
+    reuse = False
+    try:
+        job_id = ext.packager.submit(ids, flat=flat)
+        status = ext.packager.status(job_id)
+        reuse = bool(status.get('done')) and status.get('status') == 'done' \
+            and status.get('percent') == 100
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({'error': f'无法开始打包：{exc}'}), 500
+    return jsonify({'success': True, 'job_id': job_id, 'status': status['status'],
+                    'percent': status['percent'], 'total': status['total'],
+                    'reuse': reuse}), 202
+
+
+@frame_extractor_bp.route('/api/batch/pack/<job_id>', methods=['GET'])
+def batch_pack_status(job_id):
+    """Progress of a packaging job (polled by the UI)."""
+    ext = get_extension()
+    try:
+        st = ext.packager.status(job_id)
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({'error': str(exc)}), 404
+    payload = {
+        'job_id': st['job_id'],
+        'status': st['status'],
+        'percent': st['percent'],
+        'done': st['done'],
+        'total': st['total'],
+        'message': st['message'],
+        'error': st['error'],
+        'task_count': st['task_count'],
+        'flat': st['flat'],
+        'ready': st['status'] == 'done',
+        'download_url': f'/api/batch/pack/{job_id}/file'
+        if st['status'] == 'done' else None,
+    }
+    return jsonify(payload)
+
+
+@frame_extractor_bp.route('/api/batch/pack/<job_id>/file', methods=['GET'])
+def batch_pack_file(job_id):
+    """Download the finished ZIP for a packaging job."""
+    ext = get_extension()
+    try:
+        path = ext.packager.path(job_id)
+        name = ext.packager.download_name(job_id)
+    except Exception as exc:  # noqa: BLE001
+        return jsonify({'error': str(exc)}), 404
+    if not os.path.isfile(path):
+        return jsonify({'error': '打包文件已过期，请重新点击下载'}), 410
+
+    @after_this_request
+    def _remove_temp(response):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return response
+
+    return send_file(path, mimetype='application/zip',
+                     as_attachment=True, download_name=name)
+
+
 @frame_extractor_bp.route('/api/batch/download', methods=['GET'])
 def download_batch():
     """One-click download of several completed tasks as a SINGLE zip.
 
-    Layout: one ASCII subfolder per source video (the sanitised video
-    stem, unique; collisions get a task-id suffix), containing that
-    video's frames and metadata.json, plus a top-level
-    batch_summary.json. Query: ?task_ids=<id>,<id>,...
+    Query: ``?task_ids=<id>,<id>,...`` and optional ``flat=1``.
+
+    Grouped (default): one ASCII subfolder per source video containing
+    that video's frames + metadata.json, plus a top-level
+    ``batch_summary.json``.  With ``flat=1`` every image lands in ONE
+    folder at the ZIP root and each video's metadata becomes a uniquely
+    prefixed ``_meta_<folder>.json``.
+
+    Kept for direct/scripted downloads; the UI uses the async
+    ``/api/batch/pack`` flow, which reports progress.
     """
     ext = get_extension()
     ids = []
@@ -135,35 +240,33 @@ def download_batch():
             abort(409)
         tasks.append(task)
 
-    # Unique subfolder names preserving the requested order.
-    folders = {}
-    used = set()
-    for task in tasks:
-        folder = safe_video_stem(
-            task['video_filename'],
-            fallback=f'video_{task["task_id"][:8]}')
-        if folder in used:
-            folder = f'{folder}_{task["task_id"][:8]}'
-        used.add(folder)
-        folders[task['task_id']] = folder
+    from ..services.batch_packager import (
+        build_folder_names, normalize_flat,
+    )
+    flat = normalize_flat(request.args.get('flat'))
+    folders = build_folder_names(tasks)
 
     out_path = os.path.join(
         ext.settings.archive_folder, f'batch_{uuid.uuid4().hex}.zip')
     summary = {
         'created_at': datetime.now().isoformat(),
         'task_count': len(tasks),
+        'layout': 'flat' if flat else 'grouped',
         'tasks': [],
     }
     with zipfile.ZipFile(out_path, 'w', zipfile.ZIP_DEFLATED) as zf:
         for task in tasks:
+            tid = task['task_id']
             r = task['result']
-            folder = folders[task['task_id']]
-            frame_dir = os.path.join(
-                ext.settings.frame_folder, task['task_id'])
+            folder = folders[tid]
+            frame_dir = os.path.join(ext.settings.frame_folder, tid)
             for name in r['frames']['files']:
-                zf.write(os.path.join(frame_dir, name), f'{folder}/{name}')
+                src = os.path.join(frame_dir, name)
+                if not os.path.isfile(src):
+                    continue
+                zf.write(src, name if flat else f'{folder}/{name}')
             meta = {
-                'task_id': task['task_id'],
+                'task_id': tid,
                 'source_video': task['video_filename'],
                 'frames_requested': task['frame_count'],
                 'frames_extracted': r['frames']['count'],
@@ -171,12 +274,14 @@ def download_batch():
                 'warnings': r.get('warnings', []),
                 'frame_files': r['frames']['files'],
                 'frame_timestamps': r['frames']['timestamps'],
-                'frame_source_frames': r['frames'].get('source_frames', []),
+                'frame_source_frames': r.get('source_frames', []),
             }
-            zf.writestr(f'{folder}/metadata.json',
+            meta_name = f'_meta_{folder}.json' if flat \
+                else f'{folder}/metadata.json'
+            zf.writestr(meta_name,
                         json.dumps(meta, ensure_ascii=False, indent=2))
             summary['tasks'].append({
-                'task_id': task['task_id'],
+                'task_id': tid,
                 'source_video': task['video_filename'],
                 'folder': folder,
                 'frames_extracted': r['frames']['count'],
@@ -193,6 +298,6 @@ def download_batch():
             pass
         return response
 
-    download_name = (f'frames_batch_{datetime.now():%Y%m%d_%H%M%S}.zip')
+    download_name = f'frames_batch_{datetime.now():%Y%m%d_%H%M%S}.zip'
     return send_file(out_path, mimetype='application/zip',
                      as_attachment=True, download_name=download_name)

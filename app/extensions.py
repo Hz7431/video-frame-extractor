@@ -15,10 +15,11 @@ _EXTENSION_KEY = 'frame_extractor'
 
 
 class FrameExtractorExtension:
-    def __init__(self, settings, task_manager, processor):
+    def __init__(self, settings, task_manager, processor, packager=None):
         self.settings = settings
         self.task_manager = task_manager
         self.processor = processor
+        self.packager = packager
 
 
 def init_app(app, settings=None, url_prefix=None):
@@ -33,7 +34,16 @@ def init_app(app, settings=None, url_prefix=None):
     from .services.video_processor import VideoProcessor
     processor = VideoProcessor(settings, task_manager)
 
-    ext = FrameExtractorExtension(settings, task_manager, processor)
+    # Batch ZIP packager: background job + progress + single-flight dedup,
+    # so repeat clicks on "download all" cannot create duplicate ZIPs.
+    from .services.batch_packager import BatchPackager
+    packager = BatchPackager(
+        settings.archive_folder, settings.frame_folder,
+        # Injected so the background packing thread never needs a Flask
+        # application context (it runs outside of any request).
+        task_provider=task_manager.get_task)
+
+    ext = FrameExtractorExtension(settings, task_manager, processor, packager)
     app.extensions[_EXTENSION_KEY] = ext
 
     from .routes import frame_extractor_bp
