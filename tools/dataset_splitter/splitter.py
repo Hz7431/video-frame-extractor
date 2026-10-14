@@ -118,11 +118,32 @@ def _in_generated_layout(parts: Sequence[str]) -> bool:
 def find_label(image: Path, labels_dir: Optional[Path] = None) -> Optional[Path]:
     """Locate the YOLO ``.txt`` for ``image``.
 
-    labelImg writes the label next to the image; some setups use a parallel
-    ``labels/`` tree. Both are supported.
+    Three layouts are supported, in priority order:
+
+    1. an explicit ``labels_dir``;
+    2. a sibling ``labels/`` tree -- the standard YOLO convention, e.g.
+       ``<root>/images/a.jpg`` next to ``<root>/labels/a.txt``.  This is what
+       ``yolo_data`` from the training project looks like, and getting it wrong
+       silently reports "0 annotated images";
+    3. the ``.txt`` sitting right next to the image (labelImg default).
     """
     if labels_dir is not None:
         candidate = labels_dir / (image.stem + '.txt')
+        if candidate.is_file():
+            return candidate
+    # sibling labels/ tree, mirroring the image's path under it so that
+    # images/clipA/a.jpg resolves to labels/clipA/a.txt
+    for base in (image.parent.parent, image.parent):
+        root = base.parent
+        try:
+            rel = image.relative_to(root / 'images')
+        except ValueError:
+            rel = None
+        if rel is not None:
+            candidate = root / 'labels' / rel.with_suffix('.txt')
+            if candidate.is_file():
+                return candidate
+        candidate = base / 'labels' / (image.stem + '.txt')
         if candidate.is_file():
             return candidate
     sibling = image.with_suffix('.txt')
@@ -228,6 +249,10 @@ def assign_groups(frames: Sequence[Frame], val_ratio: float = 0.2,
     Groups are shuffled with a fixed seed and then greedily accumulated into
     validation until the frame budget is met. Whole groups stay together, so no
     two frames of the same video ever straddle the train/val boundary.
+
+    A dataset whose frames all share one group cannot be split this way;
+    :func:`build_plan` handles that case with contiguous pseudo-groups rather
+    than returning an empty validation set.
     """
     if not 0.0 <= val_ratio < 1.0:
         raise SplitError(f'val_ratio 必须在 [0, 1) 之间，收到 {val_ratio}')
@@ -240,7 +265,6 @@ def assign_groups(frames: Sequence[Frame], val_ratio: float = 0.2,
     for f in labeled:
         sizes[f.group] = sizes.get(f.group, 0) + 1
     total = sum(sizes.values())
-
     groups = sorted(sizes)
     rng = random.Random(seed)
     rng.shuffle(groups)
@@ -262,11 +286,47 @@ def assign_groups(frames: Sequence[Frame], val_ratio: float = 0.2,
     return {g: ('val' if g in val_set else 'train') for g in groups}
 
 
+def _chunk_frames(labeled: Sequence[Frame], val_ratio: float
+                  ) -> Tuple[Dict[str, str], List[str]]:
+    """Split a single-group dataset into contiguous pseudo-groups.
+
+    Returns ``(chunk -> 'train'|'val', per-frame chunk name in sorted order)``.
+    Frames are cut into contiguous blocks so that neighbouring (most
+    correlated) frames stay together -- the best available when the dataset
+    carries no session metadata.
+    """
+    total = len(labeled)
+    # never create more chunks than there are frames to fill them
+    n_chunks = max(2, min(10, int(round(1.0 / max(val_ratio, 0.05))), total))
+    ordered = sorted(labeled, key=lambda f: f.key())
+    base, extra = divmod(total, n_chunks)
+    names: List[str] = []
+    for i in range(n_chunks):
+        size = base + (1 if i < extra else 0)
+        names.extend([f'chunk{i:02d}'] * size)
+    # never take chunk 0: that keeps a full block in train
+    n_val = max(1, min(n_chunks - 1, int(round(n_chunks * val_ratio))))
+    val_idx = {i for i in range(1, n_val + 1)}
+    groups = {f'chunk{i:02d}': ('val' if i in val_idx else 'train')
+              for i in range(n_chunks)}
+    return groups, names
+
+
 def build_plan(frames: Sequence[Frame], val_ratio: float = 0.2,
                seed: int = 0) -> SplitPlan:
     """Group-aware train/val split; unlabeled frames all go to test."""
     plan = SplitPlan()
-    plan.groups = assign_groups(frames, val_ratio=val_ratio, seed=seed)
+    labeled = [f for f in frames if f.labeled]
+
+    if len({f.group for f in labeled}) == 1 and len(labeled) > 1:
+        # No session information: fall back to contiguous pseudo-groups.
+        chunks, per_frame = _chunk_frames(labeled, val_ratio)
+        base = labeled[0].group
+        for f, chunk in zip(sorted(labeled, key=lambda x: x.key()), per_frame):
+            f.group = f'{base}::{chunk}'
+        plan.groups = {f'{base}::{c}': s for c, s in chunks.items()}
+    else:
+        plan.groups = assign_groups(frames, val_ratio=val_ratio, seed=seed)
 
     for f in frames:
         if not f.labeled:

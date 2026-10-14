@@ -145,7 +145,29 @@ imgsz: 640    -> 960        # 小目标在大画幅里需要分辨率
 # 鲁棒性体检（任一因素 < 80% 即 FAIL）
 python check_robustness.py --data E:/pypj/concentration_predict/data/yolo_data \
                           --weights E:/pypj/concentration_predict/runs/cuvette_train/weights/best.pt
+
+# 重训（只用本地 weights/yolov8n.pt，绝不联网下载）
+cd E:/pypj/concentration_predict
+python train_cuvette.py --data src/pipelines/dataset.yaml
 ```
+
+## 数据集划分（2026-10-14 已执行）
+
+原目录 `data/yolo_data` 是 `images/` + `labels/` 平铺结构，且 `dataset.yaml` 里
+`train` 与 `val` 指向同一目录。已用 `tools/dataset_splitter/split_cli.py` 重新划分：
+
+| split | 图片 | 标注 |
+|---|---|---|
+| train | 90 | 90 |
+| val | 23 | 23 |
+| test | 0 | 0（本次没有未标注图可留） |
+
+- 备份：`data/yolo_data_backup_20261014/`（113 图 / 114 标注）
+- 配置：`src/pipelines/dataset.yaml` 已改为 `images/train` / `images/val`
+- 由于 113 张图全部来自同一次采集、无会话信息，划分器退化为**连续分块**
+  （chunk00~chunk04，chunk01 进 val）。相邻帧仍可能高度相关，
+  所以 **val 指标仍需谨慎解读**，真正的检验是 `check_robustness.py`。
+- 2 epoch 冒烟训练已通过（本地权重加载正常、划分可加载、mAP50 0.491）。
 
 ## 方法学教训
 

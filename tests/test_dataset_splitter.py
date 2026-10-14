@@ -66,6 +66,49 @@ def test_label_with_only_blank_lines_is_unlabeled(tmp_path):
     assert not collect_frames(tmp_path)[0].labeled
 
 
+def test_finds_labels_in_sibling_labels_tree(tmp_path):
+    """The standard YOLO layout: <root>/images/*.jpg + <root>/labels/*.txt.
+
+    Regression: this used to report "0 annotated images" for the project's
+    own yolo_data folder, because labels were only looked for beside the
+    image or in an explicit --labels-dir.
+    """
+    (tmp_path / 'images').mkdir()
+    (tmp_path / 'labels').mkdir()
+    for i in range(3):
+        (tmp_path / 'images' / f'{i}.jpg').write_bytes(b'\xff\xd8\xff')
+        (tmp_path / 'labels' / f'{i}.txt').write_text(
+            '0 0.5 0.5 0.2 0.4\n', encoding='utf-8')
+    frames = collect_frames(tmp_path)
+    assert len(frames) == 3
+    assert all(f.labeled for f in frames)
+    plan = build_plan(frames, val_ratio=0.34)
+    assert len(plan.train) + len(plan.val) == 3
+
+
+def test_sibling_labels_tree_found_one_level_deeper(tmp_path):
+    (tmp_path / 'images' / 'clipA').mkdir(parents=True)
+    (tmp_path / 'labels' / 'clipA').mkdir(parents=True)
+    (tmp_path / 'images' / 'clipA' / 'a.jpg').write_bytes(b'\xff\xd8\xff')
+    (tmp_path / 'labels' / 'clipA' / 'a.txt').write_text(
+        '0 0.5 0.5 0.2 0.4\n', encoding='utf-8')
+    frames = collect_frames(tmp_path)
+    assert len(frames) == 1 and frames[0].labeled
+
+
+def test_explicit_labels_dir_wins_over_sibling(tmp_path):
+    (tmp_path / 'images').mkdir()
+    (tmp_path / 'labels').mkdir()
+    (tmp_path / 'other').mkdir()
+    (tmp_path / 'images' / 'a.jpg').write_bytes(b'\xff\xd8\xff')
+    (tmp_path / 'labels' / 'a.txt').write_text('', encoding='utf-8')
+    (tmp_path / 'other' / 'a.txt').write_text('0 0.5 0.5 0.2 0.4\n',
+                                              encoding='utf-8')
+    frame = collect_frames(tmp_path / 'images',
+                           labels_dir=tmp_path / 'other')[0]
+    assert frame.label.parent == tmp_path / 'other'
+
+
 def test_find_label_supports_parallel_labels_dir(tmp_path):
     img_dir = tmp_path / 'imgs'
     lbl_dir = tmp_path / 'labels'
@@ -138,11 +181,40 @@ def test_groups_never_straddle_train_and_val(tmp_path):
     assert not (train_groups & val_groups)
 
 
-def test_single_group_forces_train_only(tmp_path):
-    frames = _labeled(tmp_path, n_videos=1, per=4)
-    plan = build_plan(frames, val_ratio=0.2)
-    assert len(plan.train) == 4
-    assert plan.val == []
+def test_single_group_is_chunked_not_dropped(tmp_path):
+    """A one-group dataset must still get a non-empty val split.
+
+    Returning train-only here is what produced ``train == val == images`` and a
+    meaningless 0.995 mAP in the original project.
+    """
+    d = tmp_path / 'images'
+    d.mkdir()
+    (tmp_path / 'labels').mkdir()
+    for i in range(10):
+        (d / f'{i}.jpg').write_bytes(b'\xff\xd8\xff')
+        (tmp_path / 'labels' / f'{i}.txt').write_text(
+            '0 0.5 0.5 0.2 0.4\n', encoding='utf-8')
+    plan = build_plan(collect_frames(tmp_path), val_ratio=0.2)
+    assert plan.val, 'val must not be empty'
+    assert plan.train, 'train must not be empty'
+    assert len(plan.train) + len(plan.val) == 10
+    assert abs(len(plan.val) / 10 - 0.2) <= 0.15
+
+
+def test_chunked_split_keeps_neighbouring_frames_together(tmp_path):
+    d = tmp_path / 'images'
+    d.mkdir()
+    (tmp_path / 'labels').mkdir()
+    for i in range(20):
+        (d / f'{i}.jpg').write_bytes(b'\xff\xd8\xff')
+        (tmp_path / 'labels' / f'{i}.txt').write_text(
+            '0 0.5 0.5 0.2 0.4\n', encoding='utf-8')
+    plan = build_plan(collect_frames(tmp_path), val_ratio=0.2)
+    # consecutive indices must not alternate between splits
+    for a, b in zip(plan.train + plan.val, (plan.train + plan.val)[1:]):
+        ia, ib = int(a.stem), int(b.stem)
+        if abs(ia - ib) == 1:
+            assert (a in plan.train) == (b in plan.train)
 
 
 def test_all_labeled_frames_are_used(tmp_path):
@@ -253,7 +325,7 @@ def test_split_report_is_written(tmp_path):
     path = write_split_report(plan, out)
     data = json.loads(path.read_text(encoding='utf-8'))
     assert data['counts']['train'] + data['counts']['val'] == 2
-    assert 'clip0' in data['groups']
+    assert any(k.startswith('clip0') for k in data['groups'])
 
 
 # ------------------------------------------------------------- classes
