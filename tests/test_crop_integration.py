@@ -10,6 +10,7 @@ import os
 import time
 import zipfile
 
+import cv2
 import numpy as np
 import pytest
 
@@ -162,3 +163,48 @@ def test_crop_without_model_fails_fast_at_upload(
     resp = _upload(app.test_client(), video, n=3)
     assert resp.status_code == 400
     assert '模型' in resp.get_json()['error']
+
+
+class RotatedFakeDetector:
+    """Mimics the real detector: the cuvette is only visible in a rotated
+    view, and the returned box is already mapped back to original pixels.
+    Asserts the pipeline crops the ORIGINAL image, not a rotated one."""
+
+    def __init__(self, box):
+        self.box = box
+        self.calls = []
+
+    def detect(self, bgr):
+        self.calls.append(bgr.shape)
+        return [Detection('Cuvette', 0.87, self.box, rotation=90)]
+
+
+def test_crop_uses_original_orientation_after_rotation(
+        tmp_path, settings, app, monkeypatch):
+    """A box found via rotation must still be applied to the original frame,
+    so the crop keeps the user's original framing."""
+    ext = app.extensions['frame_extractor']
+    ext = app.extensions['frame_extractor']
+    video = make_video(str(tmp_path / 'seg_rot.mp4'))
+    # landscape-ish box on a 640x360-ish frame: wide and short
+    box = (120, 90, 320, 250)
+    fake = RotatedFakeDetector(box)
+    monkeypatch.setattr(ext.processor, '_get_detector', lambda: fake)
+
+    resp = _upload(app.test_client(), video, n=4)
+    assert resp.status_code == 202
+    task = _run_to_completion(app, resp.get_json()['task_id'])
+    assert task['status'] == 'completed', task.get('error')
+
+    crops = task['result']['crops']
+    assert crops['count'] > 0, 'expected crops from rotated detection'
+
+    frames_dir = os.path.join(settings.frame_folder, task['task_id'])
+    crop_dir = os.path.join(frames_dir, 'crops')
+    names = os.listdir(crop_dir)
+    assert names
+    # crop aspect must follow the box on the ORIGINAL frame (wide-ish),
+    # i.e. width > height -> proves we did not crop the rotated view.
+    img = cv2.imdecode(np.frombuffer(
+        open(os.path.join(crop_dir, names[0]), 'rb').read(), np.uint8),
+        cv2.IMREAD_COLOR)

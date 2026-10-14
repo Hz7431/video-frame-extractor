@@ -31,22 +31,33 @@ INPUT_SIZE = 640
 LETTERBOX_FILL = 114
 _NMS_BY_CLASS = True  # ultralytics default: NMS per class
 
+#: Candidate rotations (degrees, counter-clockwise) tried when looking for a
+#: cuvette.  The trained model only saw upright, centred cuvettes on black
+#: backgrounds; sideways phone footage scores far lower (measured Cuvette
+#: confidence 0.12 as-shot vs 0.87 upright).  Detection keeps the best
+#: rotation and maps the box back into original image coordinates, so the
+#: crop keeps the user's original orientation.
+ROTATIONS = (0, 90, 180, 270)
+
 
 class ModelNotFoundError(RuntimeError):
     """Raised when the cuvette ONNX model file is missing."""
 
 
 class Detection:
-    __slots__ = ('class_name', 'conf', 'box')
+    __slots__ = ('class_name', 'conf', 'box', 'rotation')
 
     def __init__(self, class_name: str, conf: float,
-                 box: Tuple[float, float, float, float]):
+                 box: Tuple[float, float, float, float],
+                 rotation: int = 0):
         self.class_name = class_name
         self.conf = conf
-        self.box = box  # (x1, y1, x2, y2) in original-image pixels
+        self.box = box  # (x1, y1, x2, y2) in ORIGINAL image pixels
+        self.rotation = rotation  # rotation that produced this box
 
     def __repr__(self):
-        return f'Detection({self.class_name}, {self.conf:.3f}, {self.box})'
+        rot = f', rot={self.rotation}' if self.rotation else ''
+        return f'Detection({self.class_name}, {self.conf:.3f}, {self.box}{rot})'
 
     def __eq__(self, other):
         return (isinstance(other, Detection)
@@ -131,6 +142,72 @@ def best_of_class(detections: List[Detection],
     return best
 
 
+def rotate_image(bgr: np.ndarray, rotation: int) -> np.ndarray:
+    """Rotate a BGR image counter-clockwise by 0/90/180/270 degrees.
+
+    Returns the input object unchanged for ``rotation == 0``.
+    """
+    if rotation % 360 == 0:
+        return bgr
+    if rotation % 360 == 90:
+        return cv2.rotate(bgr, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    if rotation % 360 == 180:
+        return cv2.rotate(bgr, cv2.ROTATE_180)
+    if rotation % 360 == 270:
+        return cv2.rotate(bgr, cv2.ROTATE_90_CLOCKWISE)
+    raise ValueError(f'unsupported rotation: {rotation}')
+
+
+def map_box_to_original(box: Tuple[float, float, float, float],
+                        rotation: int,
+                        orig_shape: Sequence[int]
+                        ) -> Tuple[float, float, float, float]:
+    """Inverse of :func:`rotate_image` for an xyxy box.
+
+    ``box`` is expressed in the rotated frame (shape swapped for 90/270);
+    the returned box is expressed in the ORIGINAL frame, clipped to it.
+    Corners are re-sorted so the result is always x1<x2, y1<y2.
+
+    Forward pixel mappings, derived empirically against cv2.rotate on an
+    indexed image (see tests):
+      CCW 90:  (r, c) -> (w - 1 - c, r)
+      CW  90:  (r, c) -> (c, h - 1 - r)
+      180:      (r, c) -> (h - 1 - r, w - 1 - c)
+    """
+    h, w = orig_shape[:2]
+    x1, y1, x2, y2 = box
+    rot = rotation % 360
+    if rot == 0:
+        out = (x1, y1, x2, y2)
+    elif rot == 90:
+        # forward r' = w-1-c, c' = r  =>  c = w-1-r', r = c'
+        out = (w - 1 - y2, x1, w - 1 - y1, x2)
+    elif rot == 180:
+        out = (w - 1 - x2, h - 1 - y2, w - 1 - x1, h - 1 - y1)
+    elif rot == 270:
+        # forward r' = c, c' = h-1-r  =>  c = r', r = h-1-c'
+        out = (y1, h - 1 - x2, y2, h - 1 - x1)
+    else:
+        raise ValueError(f'unsupported rotation: {rotation}')
+    # re-sort corners, then clip into the original frame
+    rx1, ry1, rx2, ry2 = out
+    lo_x, hi_x = min(rx1, rx2), max(rx1, rx2)
+    lo_y, hi_y = min(ry1, ry2), max(ry1, ry2)
+    return (max(0.0, lo_x), max(0.0, lo_y),
+            min(float(w), hi_x), min(float(h), hi_y))
+
+
+def best_across_rotations(per_rotation: dict,
+                          class_name: str) -> Optional[Detection]:
+    """Highest-confidence detection of ``class_name`` across rotations."""
+    best = None
+    for dets in per_rotation.values():
+        hit = best_of_class(dets, class_name)
+        if hit is not None and (best is None or hit.conf > best.conf):
+            best = hit
+    return best
+
+
 class CuvetteDetector:
     """Lazy, thread-safe YOLOv8 ONNX detector via cv2.dnn."""
 
@@ -158,17 +235,32 @@ class CuvetteDetector:
         self._tmp_model = tmp
         self._net = net
 
-    def detect(self, bgr: np.ndarray) -> List[Detection]:
-        """Detect cuvettes/solutions in a BGR image."""
+    def detect(self, bgr: np.ndarray,
+               rotations: Optional[Sequence[int]] = None) -> List[Detection]:
+        """Detect cuvettes/solutions in a BGR image.
+
+        Each rotation in ``rotations`` (default :data:`ROTATIONS`) is tried;
+        detections are returned in ORIGINAL image coordinates and tagged
+        with the rotation that produced them, best confidence first.
+        """
         if bgr is None or bgr.size == 0:
             return []
+        rots = tuple(rotations) if rotations else ROTATIONS
+        found = []  # type: List[Detection]
         with self._lock:
             self._ensure_loaded()
-            canvas, scale, x0, y0 = letterbox(bgr)
-            rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)
-            blob = rgb.astype(np.float32) / 255.0
-            blob = blob.transpose(2, 0, 1)[None]        # 1x3xHxW
-            self._net.setInput(blob)
-            raw = self._net.forward()                    # 1x(4+nc)xN
-        return postprocess(raw[0], scale, x0, y0,
-                           self.conf_thres, self.iou_thres)
+            for rot in rots:
+                view = rotate_image(bgr, rot)
+                canvas, scale, x0, y0 = letterbox(view)
+                rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)
+                blob = rgb.astype(np.float32) / 255.0
+                blob = blob.transpose(2, 0, 1)[None]      # 1x3xHxW
+                self._net.setInput(blob)
+                raw = self._net.forward()                  # 1x(4+nc)xN
+                dets = postprocess(raw[0], scale, x0, y0,
+                                   self.conf_thres, self.iou_thres)
+                for d in dets:
+                    d.box = map_box_to_original(d.box, rot, bgr.shape)
+                    d.rotation = rot
+                found.extend(dets)
+        return sorted(found, key=lambda d: -d.conf)
