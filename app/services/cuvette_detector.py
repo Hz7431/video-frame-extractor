@@ -39,25 +39,45 @@ _NMS_BY_CLASS = True  # ultralytics default: NMS per class
 #: crop keeps the user's original orientation.
 ROTATIONS = (0, 90, 180, 270)
 
+#: Zoom factors tried before each rotation.  The shipped model was trained on
+#: 113 boxes that all had the cuvette spanning ~11% of the frame width, always
+#: upright.  Measured detection rate on that model:
+#:   original frame 100% | centre-crop 1.15x 0% | 1.0/0.85 zoom 0% |
+#:   45% black border 0% | rotate 45 deg 0% | rotate 90 deg 35%
+#: while brightness / contrast / blur changes stayed at 100%.
+#: In other words the model bound to one object *scale* and one *orientation*,
+#: not to the cuvette's appearance.  Trying a few scales undoes that mismatch
+#: at inference time, so a new shooting distance no longer requires a retrain.
+#: 1.0 is always tried first, so well-framed shots cost nothing extra.
+#: Ascending; :meth:`CuvetteDetector.detect` re-sorts so the identity view
+#: (rotation 0, scale 1.0) is always evaluated first.
+SCALES = (0.75, 1.0, 1.3, 1.7, 2.2)
+
 
 class ModelNotFoundError(RuntimeError):
     """Raised when the cuvette ONNX model file is missing."""
 
 
 class Detection:
-    __slots__ = ('class_name', 'conf', 'box', 'rotation')
+    __slots__ = ('class_name', 'conf', 'box', 'rotation', 'scale')
 
     def __init__(self, class_name: str, conf: float,
                  box: Tuple[float, float, float, float],
-                 rotation: int = 0):
+                 rotation: int = 0, scale: float = 1.0):
         self.class_name = class_name
         self.conf = conf
         self.box = box  # (x1, y1, x2, y2) in ORIGINAL image pixels
         self.rotation = rotation  # rotation that produced this box
+        self.scale = scale  # zoom that produced this box (1.0 = as-shot)
 
     def __repr__(self):
-        rot = f', rot={self.rotation}' if self.rotation else ''
-        return f'Detection({self.class_name}, {self.conf:.3f}, {self.box}{rot})'
+        extra = ''
+        if self.rotation:
+            extra += f', rot={self.rotation}'
+        if abs(self.scale - 1.0) > 1e-6:
+            extra += f', scale={self.scale}'
+        return f'Detection({self.class_name}, {self.conf:.3f}, ' \
+               f'{self.box}{extra})'
 
     def __eq__(self, other):
         return (isinstance(other, Detection)
@@ -208,6 +228,51 @@ def best_across_rotations(per_rotation: dict,
     return best
 
 
+def scale_image(bgr: np.ndarray, factor: float
+                ) -> Tuple[np.ndarray, float, int, int]:
+    """Zoom about the centre, returning (view, scale_x, scale_y).
+
+    ``factor > 1`` crops inward (object grows), ``factor < 1`` pads with black
+    (object shrinks).  ``factor == 1`` returns the input untouched.
+    """
+    if abs(factor - 1.0) < 1e-6:
+        return bgr, 1.0, 1.0
+    h, w = bgr.shape[:2]
+    if factor > 1.0:
+        ch, cw = h / factor, w / factor
+        if ch < 16 or cw < 16:
+            return bgr, 1.0, 1.0
+        y0, x0 = int(round((h - ch) / 2)), int(round((w - cw) / 2))
+        crop = bgr[y0:y0 + int(round(ch)), x0:x0 + int(round(cw))]
+        return cv2.resize(crop, (w, h), interpolation=cv2.INTER_LINEAR), \
+            1.0 / factor, 1.0 / factor
+    bh, bw = int(round(h * (1.0 / factor - 1.0) / 2)), \
+        int(round(w * (1.0 / factor - 1.0) / 2))
+    if bh <= 0 or bw <= 0:
+        return bgr, 1.0, 1.0
+    view = cv2.copyMakeBorder(bgr, bh, bh, bw, bw, cv2.BORDER_CONSTANT,
+                              value=(0, 0, 0))
+    return view, w / float(view.shape[1]), h / float(view.shape[2])
+
+
+def map_box_through_scale(box: Tuple[float, float, float, float],
+                          sx: float, sy: float,
+                          orig_shape: Sequence[int]
+                          ) -> Tuple[float, float, float, float]:
+    """Map an xyxy box from a scaled view back to the original frame.
+
+    ``sx``/``sy`` are the multipliers returned by :func:`scale_image`.
+    Corners are re-sorted and clipped to the original frame.
+    """
+    h, w = orig_shape[:2]
+    x1, y1, x2, y2 = box
+    out = (x1 * sx, y1 * sy, x2 * sx, y2 * sy)
+    lo_x, hi_x = min(out[0], out[2]), max(out[0], out[2])
+    lo_y, hi_y = min(out[1], out[3]), max(out[1], out[3])
+    return (max(0.0, lo_x), max(0.0, lo_y),
+            min(float(w), hi_x), min(float(h), hi_y))
+
+
 class CuvetteDetector:
     """Lazy, thread-safe YOLOv8 ONNX detector via cv2.dnn."""
 
@@ -236,31 +301,45 @@ class CuvetteDetector:
         self._net = net
 
     def detect(self, bgr: np.ndarray,
-               rotations: Optional[Sequence[int]] = None) -> List[Detection]:
+               rotations: Optional[Sequence[int]] = None,
+               scales: Optional[Sequence[float]] = None) -> List[Detection]:
         """Detect cuvettes/solutions in a BGR image.
 
-        Each rotation in ``rotations`` (default :data:`ROTATIONS`) is tried;
-        detections are returned in ORIGINAL image coordinates and tagged
-        with the rotation that produced them, best confidence first.
+        Every ``(rotation, scale)`` view in ``rotations`` x ``scales`` is tried;
+        detections are returned in ORIGINAL image coordinates and tagged with
+        the rotation and zoom that produced them, best confidence first.
+
+        The identity view (rotation 0, scale 1.0) is always evaluated, so a
+        well-framed shot still costs one forward pass when only the default
+        scales are requested.
         """
         if bgr is None or bgr.size == 0:
             return []
         rots = tuple(rotations) if rotations else ROTATIONS
+        scs = tuple(scales) if scales else SCALES
+        # Cheapest first: identity, then identity-scale rotations, then zooms.
+        views = sorted(
+            ((r, s) for r in rots for s in scs),
+            key=lambda rs: (rs[0] != 0, rs[1] != 1.0, rs[0], rs[1]))
         found = []  # type: List[Detection]
         with self._lock:
             self._ensure_loaded()
-            for rot in rots:
-                view = rotate_image(bgr, rot)
-                canvas, scale, x0, y0 = letterbox(view)
+            for rot, zoom in views:
+                scaled, sx, sy = scale_image(bgr, zoom)
+                view = rotate_image(scaled, rot)
+                canvas, lscale, x0, y0 = letterbox(view)
                 rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)
                 blob = rgb.astype(np.float32) / 255.0
                 blob = blob.transpose(2, 0, 1)[None]      # 1x3xHxW
                 self._net.setInput(blob)
                 raw = self._net.forward()                  # 1x(4+nc)xN
-                dets = postprocess(raw[0], scale, x0, y0,
+                dets = postprocess(raw[0], lscale, x0, y0,
                                    self.conf_thres, self.iou_thres)
                 for d in dets:
+                    # undo zoom first (view -> scaled frame), then rotation
+                    d.box = map_box_through_scale(d.box, sx, sy, scaled.shape)
                     d.box = map_box_to_original(d.box, rot, bgr.shape)
                     d.rotation = rot
+                    d.scale = zoom
                 found.extend(dets)
         return sorted(found, key=lambda d: -d.conf)
