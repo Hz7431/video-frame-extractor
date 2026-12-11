@@ -1,0 +1,22 @@
+[Unit]
+Description=Video Frame Extractor (Flask + gunicorn)
+After=network.target
+
+[Service]
+Type=simple
+User=vfe
+Group=vfe
+WorkingDirectory=__APP_DIR__
+EnvironmentFile=__APP_DIR__/.env
+ExecStart=__APP_DIR__/.venv/bin/gunicorn --config __APP_DIR__/deploy/gunicorn.conf.py --chdir __APP_DIR__ wsgi:app
+Restart=always
+RestartSec=3
+# 上传大文件 / 压缩长视频时需要较长的停止宽限期
+KillSignal=SIGTERM
+TimeoutStopSec=30
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

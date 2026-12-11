@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#2563eb">
+    <title>{% block title %}登录 - 视频帧提取器{% endblock %}</title>
+    <link rel="icon" type="image/svg+xml"
+          href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Cpath d='M18 22h20a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V26a4 4 0 0 1 4-4z' fill='%23fff'/%3E%3Cpath d='M45 26l8-4v20l-8-4z' fill='%2360a5fa'/%3E%3C/svg%3E">
+    <script src="{{ url_for('static', filename='vendor/tailwind.js') }}"></script>
+    <script>
+        if (!window.tailwind) {
+            document.write('<script src="https://cdn.tailwindcss.com"><\/script>');
+        }
+    </script>
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='vendor/fontawesome/css/all.min.css') }}"
+          onerror="this.onerror=null;this.href='https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css';">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: {
+                            50: '#eff6ff', 100: '#dbeafe', 200: '#bfdbfe',
+                            300: '#93c5fd', 400: '#60a5fa', 500: '#3b82f6',
+                            600: '#2563eb', 700: '#1d4ed8', 800: '#1e40af',
+                            900: '#1e3a8a',
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+</head>
+<body class="bg-gradient-to-br from-primary-50 via-gray-50 to-blue-100 min-h-screen flex flex-col">
+    <main class="flex-1 flex items-center justify-center px-4 py-10">
+        <div class="w-full max-w-md">
+            <a href="{{ url_for('frame_extractor.index') }}"
+               class="flex items-center justify-center gap-3 mb-6">
+                <div class="w-11 h-11 bg-primary-500 rounded-xl flex items-center justify-center shadow-lg shadow-primary-200">
+                    <i class="fas fa-film text-white text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-xl font-bold text-gray-900 leading-tight">视频帧提取器</h1>
+                    <p class="text-xs text-gray-500 leading-tight">ML 训练数据准备工具</p>
+                </div>
+            </a>
+
+            <div class="bg-white rounded-2xl shadow-xl shadow-primary-100/60 border border-gray-100 p-6 sm:p-8">
+                {% with messages = get_flashed_messages(with_categories=true) %}
+                    {% for category, message in messages %}
+                        <div class="mb-4 px-3 py-2 rounded-lg text-sm {% if category == 'error' %}bg-red-50 text-red-600 border border-red-100{% else %}bg-emerald-50 text-emerald-700 border border-emerald-100{% endif %}">
+                            {{ message }}
+                        </div>
+                    {% endfor %}
+                {% endwith %}
+                {% block content %}{% endblock %}
+            </div>
+
+            <p class="text-center text-xs text-gray-400 mt-6">
+                智能筛选 · 快速处理 · 一键下载
+            </p>
+        </div>
+    </main>
+</body>
+</html>

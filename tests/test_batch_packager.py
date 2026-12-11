@@ -3,6 +3,7 @@
 Covers the new "flat vs grouped" export option and the single-flight
 job registry that prevents duplicate ZIP creation.
 """
+import json
 import os
 import os
 import threading
@@ -12,7 +13,7 @@ import pytest
 
 from app.services.batch_packager import (
     BatchPackager, BatchPackError, build_folder_names, count_total_files,
-    normalize_flat, plan_arcnames,
+    normalize_flat, normalize_crop_classify, plan_arcnames, plan_crop_arcnames,
 )
 
 
@@ -195,10 +196,10 @@ def test_packager_reuses_running_job_for_same_ids(tmp_path):
 
     original = pack._build
 
-    def slow_build(job_id, job_tasks, flat=False):
+    def slow_build(job_id, job_tasks, flat=False, crop_classify=True):
         started.set()
         release.wait(5)
-        return original(job_id, job_tasks, flat)
+        return original(job_id, job_tasks, flat, crop_classify)
 
     pack._build = slow_build
     j1 = pack.submit(['t1', 't2'])
@@ -244,3 +245,158 @@ def test_packager_incomplete_task_errors(tmp_path):
     st = pack.status(job)
     assert st['status'] == 'error'
     assert '未完成' in (st['error'] or '')
+
+
+# ---- normalize_crop_classify ---------------------------------------
+
+@pytest.mark.parametrize('value', ['1', 'true', 'yes', 'on', 'classify',
+                                   'classified', 'grouped', 'folders'])
+def test_normalize_crop_classify_truthy(value):
+    assert normalize_crop_classify(value) is True
+
+
+@pytest.mark.parametrize('value', ['0', 'false', 'no', 'off', 'flat',
+                                   'single', 'together', 'none'])
+def test_normalize_crop_classify_falsy(value):
+    assert normalize_crop_classify(value) is False
+
+
+def test_normalize_crop_classify_default_is_classified():
+    assert normalize_crop_classify(None) is True
+    assert normalize_crop_classify('banana') is True  # unknown -> classified
+
+
+# ---- plan_crop_arcnames ---------------------------------------------
+
+def _crop_task(tid, filename, crop_files, cls='item', classes=None):
+    return {
+        'task_id': tid, 'video_filename': filename, 'status': 'completed',
+        'result': {
+            'frames': {'files': [], 'count': 0, 'timestamps': []},
+            'crops': {'files': list(crop_files), 'class': cls,
+                      'classes': classes or [cls], 'count': len(crop_files)},
+        },
+    }
+
+
+def test_plan_crop_classified_grouped_adds_class_for_legacy_flat():
+    # legacy flat crop -> <video>/crops/<class>/<file>
+    tasks = [_crop_task('t1', 'a.mp4', ['x.jpg'])]
+    out = plan_crop_arcnames({'t1': 'a'}, tasks, flat=False,
+                             crop_classify=True)
+    assert out == [('t1', 'x.jpg', 'a/crops/item/x.jpg')]
+
+
+def test_plan_crop_classified_overall_flat():
+    tasks = [_crop_task('t1', 'a.mp4', ['x.jpg'])]
+    out = plan_crop_arcnames({'t1': 'a'}, tasks, flat=True,
+                             crop_classify=True)
+    assert out == [('t1', 'x.jpg', 'crops/item/x.jpg')]
+
+
+def test_plan_crop_flat_drops_class_grouped():
+    tasks = [_crop_task('t1', 'a.mp4', ['x.jpg', 'y.jpg'])]
+    out = plan_crop_arcnames({'t1': 'a'}, tasks, flat=False,
+                             crop_classify=False)
+    assert out == [('t1', 'x.jpg', 'a/crops/x.jpg'),
+                   ('t1', 'y.jpg', 'a/crops/y.jpg')]
+
+
+def test_plan_crop_flat_drops_class_overall():
+    tasks = [_crop_task('t1', 'a.mp4', ['x.jpg'])]
+    out = plan_crop_arcnames({'t1': 'a'}, tasks, flat=True,
+                             crop_classify=False)
+    assert out == [('t1', 'x.jpg', 'crops/x.jpg')]
+
+
+def test_plan_crop_keeps_existing_class_arc():
+    tasks = [_crop_task('t1', 'a.mp4', ['item/x.jpg'])]
+    out = plan_crop_arcnames({'t1': 'a'}, tasks, flat=True,
+                             crop_classify=True)
+    assert out == [('t1', 'item/x.jpg', 'crops/item/x.jpg')]
+
+
+def test_plan_crop_dedupes_identical_arcs():
+    tasks = [_crop_task('t1', 'a.mp4', ['x.jpg']),
+             _crop_task('t2', 'b.mp4', ['x.jpg'])]
+    out = plan_crop_arcnames({'t1': 'a', 't2': 'b'}, tasks, flat=True,
+                             crop_classify=True)
+    arcs = [z for _, _, z in out]
+    assert arcs == ['crops/item/x.jpg', 'crops/item/x_1.jpg']
+
+
+def test_plan_crop_skips_tasks_without_crops():
+    tasks = [_crop_task('t1', 'a.mp4', ['x.jpg']),
+             {'task_id': 't2', 'status': 'completed',
+              'result': {'frames': {'files': []}}}]
+    out = plan_crop_arcnames({'t1': 'a', 't2': 'b'}, tasks, flat=True,
+                             crop_classify=True)
+    assert len(out) == 1
+
+
+# ---- packager end-to-end with crops --------------------------------
+
+def _write_crops(root, tid, arcs):
+    for arc in arcs:
+        p = os.path.join(root, tid, 'crops', *arc.split('/'))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'wb') as f:
+            f.write(b'\xff\xd8\xff\xd9')
+
+
+def _task_with_crops(tid, filename, frame_names, crop_arcs, cls='item'):
+    task = _fake_task(tid, filename, frame_names)
+    task['result']['crops'] = {
+        'files': list(crop_arcs), 'class': cls, 'classes': [cls],
+        'count': len(crop_arcs), 'mode': 'single', 'model': 'item.onnx',
+        'stats': {'detection_rate': 1.0, 'class_counts': {cls: len(crop_arcs)}},
+    }
+    return task
+
+
+def _packager_with_crops(tmp_path, tasks):
+    root = str(tmp_path / 'frames')
+    os.makedirs(root, exist_ok=True)
+    for tid, task in tasks.items():
+        _write_frames(root, tid, task['result']['frames']['files'])
+        crops = task['result'].get('crops')
+        if crops:
+            _write_crops(root, tid, crops['files'])
+    provider = lambda tid: tasks.get(tid)  # noqa: E731
+    return BatchPackager(str(tmp_path / 'arch'), root, task_provider=provider)
+
+
+def test_packager_includes_crops_classified_grouped(tmp_path):
+    tasks = {'t1': _task_with_crops('t1', 'a.mp4', ['x.jpg'],
+                                    ['item/x.jpg'])}
+    pack = _packager_with_crops(tmp_path, tasks)
+    job = pack.submit(['t1'], crop_classify=True)
+    assert pack.wait(job, 20)
+    st = pack.status(job)
+    assert st['status'] == 'done'
+    assert st['total'] == 2            # 1 frame + 1 crop
+    import zipfile
+    with zipfile.ZipFile(pack.path(job)) as zf:
+        names = zf.namelist()
+        assert 'a/x.jpg' in names
+        assert 'a/crops/item/x.jpg' in names
+        meta = json.loads(zf.read('a/metadata.json'))
+        summary = json.loads(zf.read('batch_summary.json'))
+    assert meta['crop']['class'] == 'item'
+    assert summary['crop_layout'] == 'classified'
+    assert summary['crops_total'] == 1
+
+
+def test_packager_includes_crops_flat_overall(tmp_path):
+    tasks = {'t1': _task_with_crops('t1', 'a.mp4', ['x.jpg'], ['x.jpg'])}
+    pack = _packager_with_crops(tmp_path, tasks)
+    job = pack.submit(['t1'], flat=True, crop_classify=False)
+    assert pack.wait(job, 20)
+    import zipfile
+    with zipfile.ZipFile(pack.path(job)) as zf:
+        names = zf.namelist()
+        assert 'x.jpg' in names
+        assert 'crops/x.jpg' in names
+        assert not any(n.startswith('crops/item/') for n in names)
+        summary = json.loads(zf.read('batch_summary.json'))
+    assert summary['crop_layout'] == 'flat'

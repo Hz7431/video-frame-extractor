@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% from "_macros.html" import tip, hint %}
+
+{% block title %}模型库 - YOLO 权重管理{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto px-4 py-8">
+    <div class="text-center mb-8 slide-up">
+        <h2 class="text-3xl font-bold text-gray-900 mb-2">
+            <i class="fas fa-brain text-violet-500 mr-2"></i>YOLO 模型库
+        </h2>
+        <p class="text-gray-600">管理用于比色皿识别的权重文件；上传后可在「提取帧」和「在线识别」中选择使用</p>
+    </div>
+
+    <!-- Upload -->
+    <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 mb-8 slide-up">
+        <h3 class="text-lg font-semibold text-gray-800 mb-4">
+            <i class="fas fa-cloud-upload-alt text-emerald-500 mr-2"></i>上传新模型
+        </h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="sm:col-span-2">
+                <label class="text-xs font-medium text-gray-600 flex items-center gap-1">权重文件（.onnx 直接用；.pt 自动转为 ONNX，无需开发机）{{ tip('权重文件', '要注册的 YOLO 模型权重。.onnx 直接可用；.pt 会在本机自动转换成 ONNX（无需联网、无需开发环境，约数秒）。', '支持 YOLOv8/v9/v11 与 YOLOv5 的导出格式。') }}</label>
+                <input type="file" id="model-file" accept=".onnx,.pt"
+                       class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
+            </div>
+            <div>
+                <label class="text-xs font-medium text-gray-600 flex items-center gap-1">显示名称（可选）{{ tip('显示名称', '在模型下拉框里显示的名字。', '建议写成「比色皿 v2」「6mm 皿」这种一眼能分辨的名字。') }}</label>
+                <input type="text" id="model-name" placeholder="例如：比色皿 v2"
+                       class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
+            </div>
+            <div>
+                <label class="text-xs font-medium text-gray-600 flex items-center gap-1">输入尺寸（默认 640）{{ tip('输入尺寸', '推理时网络的输入边长，应与训练时保持一致。', '一般保持 640；改成别的值精度可能下降。') }}</label>
+                <select id="model-imgsz" class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                    <option value="320">320</option>
+                    <option value="384">384</option>
+                    <option value="416">416</option>
+                    <option value="512">512</option>
+                    <option value="640" selected>640</option>
+                    <option value="768">768</option>
+                    <option value="1024">1024</option>
+                </select>
+            </div>
+            <div class="sm:col-span-2 lg:col-span-4">
+                <label class="text-xs font-medium text-gray-600 flex items-center gap-1">类别名（逗号分隔，按训练顺序；不填则自动识别权重里的类别名，识别不到才用 class0, class1…）{{ tip('类别名', '模型的类别标签，顺序必须与训练时一致。', '留空会自动读取权重里自带的类别名；读不到才需要手工填写。') }}</label>
+                <input type="text" id="model-classes" placeholder="例如：item（留空则自动识别）"
+                       class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
+            </div>
+        </div>
+        <button type="button" id="model-upload-btn"
+                class="mt-4 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 disabled:from-gray-300 disabled:to-gray-300 text-white px-6 py-3 rounded-xl font-bold shadow-lg shadow-emerald-500/25 transition-all">
+            <i class="fas fa-upload mr-1"></i>上传并注册模型
+        </button>
+        <div class="mt-3 text-xs text-gray-400 space-y-1">
+            <p><i class="fas fa-info-circle mr-1"></i>.onnx 直接使用；.pt 上传后由内置 CPU 版 ultralytics 自动转换并读取权重内的类别名（约数秒，无需联网）。</p>
+            <p>支持 YOLOv8/v9/v11（输出 1×(4+类别数)×N）与 YOLOv5（1×N×(5+类别数)）导出格式，上传后会自动探测。</p>
+            <p><i class="fas fa-shield-halved mr-1"></i>上传的权重保存在程序目录的 <code>data/models/</code> 下，只在本机使用。</p>
+        </div>
+    </div>
+
+    <!-- List -->
+    <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 slide-up">
+        <div class="flex items-center justify-between mb-4">
+            <h3 class="text-lg font-semibold text-gray-800">
+                <i class="fas fa-brain text-emerald-500 mr-2"></i>已注册模型
+            </h3>
+            <a href="{{ url_for('frame_extractor.help_page') }}#params"
+               class="text-xs text-primary-500 hover:text-primary-600">
+                <i class="fas fa-circle-question mr-1"></i>参数说明
+            </a>
+        </div>
+        <div id="model-list" class="space-y-3">
+            <div class="text-center py-6 text-gray-400"><div class="spinner w-6 h-6 mx-auto mb-2"></div>加载中...</div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/models.js') }}"></script>
+{% endblock %}

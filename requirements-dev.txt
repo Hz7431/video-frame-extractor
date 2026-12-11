@@ -1,2 +1,15 @@
+# ==================================================================
+# 开发 / 测试 / 打包依赖
+# 安装： pip install -r requirements-dev.txt
+# ==================================================================
 -r requirements.txt
-pytest>=7.0
+
+# 测试
+pytest==8.4.2
+
+# 打包为 Windows exe（onedir）
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.8
+altgraph==0.17.5
+pefile==2024.8.26
+pywin32-ctypes==0.2.3

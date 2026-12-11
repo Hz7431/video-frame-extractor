@@ -1,0 +1,937 @@
+{% extends "base.html" %}
+{% from "_macros.html" import tip, plabel, hint %}
+
+{% block title %}在线识别 - 批量图片目标检测{% endblock %}
+
+{% block content %}
+<div class="max-w-[1600px] mx-auto px-3 sm:px-5 py-5">
+
+    <!-- ============================ 标题 ============================ -->
+    <div class="flex flex-wrap items-start justify-between gap-3 mb-5 slide-up">
+        <div class="min-w-0">
+            <h2 class="text-2xl sm:text-3xl font-bold text-gray-900 mb-1">
+                <i class="fas fa-search-location text-emerald-500 mr-2"></i>YOLO 在线识别
+            </h2>
+            <p class="text-gray-600 text-sm">
+                一次上传多张图片，批量框出比色皿 / 目标并裁剪导出；支持大图预览、分类统计、打包下载与历史记录
+            </p>
+        </div>
+        <div class="flex items-center gap-2">
+            <button type="button" id="det-vgrad-open" class="fe-btn emerald sm"
+                    data-tip-title="视频批次浓度梯度"
+                    data-tip="把一次任务里提取过帧的多个视频（不同浓度）按浓度从低到高排成一张对比图：每个视频自动取一张代表图，浓度可手动改。">
+                <i class="fas fa-chart-simple"></i>视频批次浓度梯度
+            </button>
+            <a id="det-back" href="#" class="fe-btn ghost sm hidden"
+               data-tip-title="返回历史记录"
+               data-tip="回到「在线识别记录」列表，继续浏览或管理其它记录。">
+                <i class="fas fa-arrow-left"></i>返回历史记录
+            </a>
+            <a href="{{ url_for('frame_extractor.help_page') }}"
+               class="fe-btn ghost sm" data-tip-title="第一次使用？"
+               data-tip="使用指南里有 3 步快速入门、每个参数的含义和推荐取值。">
+                <i class="fas fa-circle-question"></i>使用指南
+            </a>
+            <button type="button" id="det-reset-btn" class="fe-btn ghost sm"
+                    data-tip-title="重置"
+                    data-tip="清空已选图片与当前结果，恢复到初始状态（不会删除历史记录）。">
+                <i class="fas fa-rotate-left"></i>重置
+            </button>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_300px] gap-5 items-start">
+    <div class="space-y-5 min-w-0">
+
+    <!-- ============================ 控制面板 ============================ -->
+    <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 md:p-6 slide-up">
+
+        <!-- 上传区 -->
+        <div id="det-drop" class="fe-drop p-5 sm:p-6 text-center">
+            <div class="space-y-2.5 pointer-events-none">
+                <div class="w-14 h-14 bg-emerald-100 rounded-full flex items-center justify-center mx-auto">
+                    <i class="fas fa-images text-emerald-500 text-xl"></i>
+                </div>
+                <p class="text-gray-700 font-medium">点击选择，或把多张图片拖到这里</p>
+                <p class="text-sm text-gray-400">
+                    支持 <span class="fe-mono">{{ defaults_image_exts }}</span>
+                    ；也可直接在页面按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴截图
+                </p>
+                <p class="text-xs text-gray-400">
+                    单张上限 <b id="det-max-mb">-</b> MB，单个任务最多 <b id="det-max-count">-</b> 张
+                </p>
+            </div>
+            <input type="file" id="det-input" accept="image/*" multiple class="hidden">
+        </div>
+
+        <!-- 参数 -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 mt-5">
+            <div>
+                {{ plabel('识别模型', '识别模型',
+                          '用哪个 YOLO 权重来框选目标。默认使用内置的比色皿模型；也可以在「模型库」上传自己训练的权重后在这里切换。',
+                          '换模型不会影响已保存的历史记录：历史用的是当时那次识别所用的模型。') }}
+                <select id="det-model"
+                        class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm"></select>
+                <p id="det-model-info" class="text-[11px] text-gray-400 mt-1">&nbsp;</p>
+            </div>
+            <div>
+                {{ plabel('置信度阈值', '置信度阈值（conf）',
+                          '只保留模型得分高于这个值的目标，范围 0.05 ~ 0.95。',
+                          '调高 → 框更少但更准，漏检变多；调低 → 框更多但可能出现误检。默认 0.35。') }}
+                <input type="number" id="det-conf" value="{{ default_conf }}" step="0.05" min="0.05" max="0.95"
+                       class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                <p class="text-[11px] text-gray-400 mt-1">越大越严格（推荐 0.3 ~ 0.5）</p>
+            </div>
+            <div>
+                {{ plabel('重叠抑制 IoU', '重叠抑制阈值（IoU / NMS）',
+                          '两个框重叠面积占比超过这个值时，只保留得分更高的那个，用来去掉同一个目标身上的重复框。',
+                          '同一个比色皿上出现两层框 → 调小（如 0.3）；并排目标被吞掉 → 调大（如 0.6）。默认 0.45。') }}
+                <input type="number" id="det-iou" value="{{ default_iou }}" step="0.05" min="0.05" max="0.95"
+                       class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                <p class="text-[11px] text-gray-400 mt-1">去重复框用（推荐 0.4 ~ 0.6）</p>
+            </div>
+            <div>
+                {{ plabel('裁剪外扩边距', '裁剪外扩边距（margin）',
+                          '裁剪时在检测框四周额外留出的空白比例，按框自身宽高的比例计算。0 = 严格按模型框裁剪。',
+                          '默认 0，裁出的图就是模型认定的目标区域。想多留一点边缘就填 0.05（多留 5%）。上限 0.5。') }}
+                <input type="number" id="det-margin" value="{{ default_margin }}" step="0.01" min="0" max="0.5"
+                       class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                <p class="text-[11px] text-gray-400 mt-1">0 = 不留白（默认）</p>
+            </div>
+        </div>
+
+        <!-- 高级选项 -->
+        <details class="fe-fold mt-4">
+            <summary><i class="fas fa-chevron-right caret"></i>高级选项</summary>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+                <label class="flex items-start gap-2 text-sm text-gray-600 cursor-pointer">
+                    <input type="checkbox" id="det-enhance" class="mt-1 accent-emerald-500">
+                    <span>
+                        多角度增强识别
+                        {{ tip('多角度增强', '对侧向、倾斜、远距离的目标做旋转 × 多尺度增强推理，命中率更高。', '代价是单张图片耗时约变为 20 倍，建议只在漏检严重时开启。') }}
+                        <span class="block text-[11px] text-gray-400">默认未检出会自动轻量多角度重试；侧拍 / 斜拍漏检可开启全量增强（明显变慢）</span>
+                    </span>
+                </label>
+                <label class="flex items-start gap-2 text-sm text-gray-600 cursor-pointer">
+                    <input type="checkbox" id="det-dense" class="mt-1 accent-emerald-500" checked>
+                    <span>
+                        并排多支自动切分
+                        {{ tip('并排多支自动切分', '一张图里有好几支并排的比色皿时，模型在 640 画布下每支只有几十像素宽，容易把相邻 2~6 支合成一个大框。开启后按皿体之间的暗缝自动切开，每支单独成框、单独裁剪，并且同一排的框等高、底边同线。', '建议保持开启；只拍单支时可以关掉。') }}
+                        <span class="block text-[11px] text-gray-400">合并框按皿缝切开；同一排切出的框等宽等高（默认开启）</span>
+                    </span>
+                </label>
+                <div>
+                    <label class="text-xs font-medium text-gray-600">裁剪方向</label>
+                    <select id="det-rotate" class="mt-1 w-full px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs"
+                            data-tip-title="裁剪图方向"
+                            data-tip="检测框是横向时（比色皿横躺），自动逆时针旋转 90° 保存为竖直方向，溶液在下方；也可手动指定固定角度。对历史记录中已保存的裁剪图不生效，只影响本次新识别。">
+                        <option value="auto" selected>自动旋转竖直·溶液在下（推荐）</option>
+                        <option value="none">保持原样（不旋转）</option>
+                        <option value="90">固定旋转 90°</option>
+                        <option value="180">固定旋转 180°</option>
+                        <option value="270">固定旋转 270°</option>
+                    </select>
+                </div>
+                <div>
+                    {{ plabel('显示置信度下限', '显示置信度下限',
+                              '识别完成后，只显示置信度不低于该值的框（仅影响页面显示与统计，不影响已保存的识别结果）。',
+                              '用来快速找出高置信度的目标；把它拖到 0 可以查看全部框。') }}
+                    <div class="flex items-center gap-2 mt-1">
+                        <input type="range" id="det-show-conf" min="0" max="0.95" step="0.01" value="0"
+                               class="flex-1 accent-emerald-500">
+                        <span id="det-show-conf-val" class="text-xs text-gray-500 fe-mono w-10 text-right">0.00</span>
+                    </div>
+                </div>
+            </div>
+        </details>
+
+        <!-- 参数预设 -->
+        <div class="fe-preset-row">
+            <span class="text-[11px] text-gray-400"><i class="fas fa-bookmark mr-1"></i>参数预设</span>
+            <span id="det-preset-list" class="flex flex-wrap items-center gap-1.5"></span>
+            <button type="button" id="det-preset-save" class="fe-btn ghost xs"
+                    data-tip-title="保存当前参数为预设"
+                    data-tip="把当前模型 / 置信度 / IoU / 外扩 / 增强 / 旋转方向存成一个预设，下次一键套用；预设保存在本机浏览器里。">
+                <i class="fas fa-plus"></i>存为预设
+            </button>
+        </div>
+
+        <!-- 文件清单 -->
+        <div id="det-file-panel" class="hidden mt-4">
+            <div class="flex items-center justify-between mb-2">
+                <p class="text-xs font-medium text-gray-600">
+                    <i class="fas fa-list-ul mr-1"></i>待识别清单
+                    <span id="det-file-sum" class="text-gray-400 font-normal"></span>
+                </p>
+                <div class="flex items-center gap-3">
+                    <span class="text-[11px] text-gray-400 fe-mono" id="det-file-pageinfo"></span>
+                    <button type="button" id="det-file-prev" class="fe-btn ghost xs">上一页</button>
+                    <button type="button" id="det-file-next" class="fe-btn ghost xs">下一页</button>
+                    <button type="button" id="det-clear" class="text-xs text-gray-400 hover:text-red-500">
+                        <i class="fas fa-trash-alt mr-1"></i>清空
+                    </button>
+                </div>
+            </div>
+            <div id="det-files" class="space-y-1.5" style="max-height:min(42vh,380px);overflow-y:auto"></div>
+        </div>
+
+        <!-- 执行 -->
+        <div class="fe-toolbar mt-5">
+            <button type="button" id="det-start" class="fe-btn cta cta-lg mobile-full"
+                    data-tip-title="开始识别"
+                    data-tip="按清单顺序逐张推理，每识别完一张就会立即保存到历史记录，中途关闭页面也不会丢失已完成的图片。"
+                    data-tip-extra="识别过程中可以随时点「停止」，已完成的图片仍然保留。">
+                <i class="fas fa-play"></i>开始识别
+            </button>
+            <button type="button" id="det-stop" class="fe-btn danger hidden">
+                <i class="fas fa-stop"></i>停止
+            </button>
+            <span id="det-estimate" class="text-xs text-gray-400"></span>
+        </div>
+
+        <!-- 进度 -->
+        <div id="det-progress-box" class="hidden mt-4 p-4 rounded-xl bg-gray-50 border border-gray-200">
+            <div class="flex items-center justify-between text-xs text-gray-600 mb-2">
+                <span id="det-progress-label"><i class="fas fa-spinner fa-spin mr-1 text-emerald-500"></i>识别中…</span>
+                <span id="det-progress-count" class="fe-mono"></span>
+            </div>
+            <div class="fe-progress"><i id="det-progress-bar" style="width:0%"></i></div>
+            <div id="det-progress-hint" class="text-[11px] text-gray-400 mt-2"></div>
+        </div>
+    </div>
+
+    <!-- ============================ 结果区 ============================ -->
+    <div id="det-result" class="hidden space-y-4 slide-up">
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 md:p-6">
+            <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
+                <div class="min-w-0">
+                    <h3 class="text-lg font-semibold text-gray-800">
+                        <i class="fas fa-check-circle text-emerald-500 mr-2"></i>识别结果
+                        <span id="det-result-model" class="text-sm font-medium text-cyan-700 ml-1"></span>
+                    </h3>
+                    <p id="det-result-meta" class="text-xs mt-1.5"></p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span id="det-result-status" class="fe-badge gray"></span>
+                    <button type="button" id="det-result-clear" class="fe-btn ghost sm"
+                            data-tip-title="清除结果"
+                            data-tip="清空当前显示的识别结果并回到空白状态，历史记录不受影响。">
+                        <i class="fas fa-eraser"></i>清除结果
+                    </button>
+                </div>
+            </div>
+
+            <!-- 统计 -->
+            <div id="det-stats" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5"></div>
+
+            <!-- 类别分布 -->
+            <div id="det-classbars" class="mt-3 space-y-2"></div>
+
+            <!-- 工具条（吸顶：滚动浏览结果时始终可操作） -->
+            <div class="fe-sticky-bar">
+                <div class="fe-toolbar">
+                    <div class="fe-tabs" id="det-view-tabs">
+                        <button class="fe-tab active" data-view="simple">
+                            <i class="fas fa-table-cells mr-1"></i>简要平铺</button>
+                        <button class="fe-tab" data-view="detail">
+                            <i class="fas fa-table-cells-large mr-1"></i>详细平铺</button>
+                        <button class="fe-tab" data-view="list">
+                            <i class="fas fa-list mr-1"></i>列表</button>
+                    </div>
+                    <div class="fe-tabs" id="det-filter-tabs">
+                        <button class="fe-tab active" data-filter="all">全部</button>
+                        <button class="fe-tab" data-filter="hit">有检出</button>
+                        <button class="fe-tab" data-filter="miss">未检出</button>
+                        <button class="fe-tab" data-filter="fail">失败</button>
+                    </div>
+                    <select id="det-sort" class="px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs"
+                            data-tip-title="排序方式"
+                            data-tip="调整图片卡片的排列顺序，方便先看裁剪最多的或最差的那几张。">
+                        <option value="index">按上传顺序</option>
+                        <option value="crops">按裁剪数量（多→少）</option>
+                        <option value="conf">按平均置信度（高→低）</option>
+                        <option value="name">按文件名</option>
+                    </select>
+                    <span class="spacer"></span>
+                    <button type="button" id="det-rerun-miss" class="fe-btn ghost sm mobile-full"
+                            data-tip-title="只重跑未检出 / 失败的图片"
+                            data-tip="把当前清单里「未检出」和「识别失败」的图片重新识别一遍，已成功检出的会跳过，批量调参时最省时间。"
+                            disabled>
+                        <i class="fas fa-rotate"></i>重跑未检出/失败
+                    </button>
+                    <button type="button" id="det-gradient" class="fe-btn emerald sm"
+                            data-tip-title="浓度梯度图"
+                            data-tip="勾选若干裁剪出的比色皿图、为每个设置浓度，生成按浓度递增排列的梯度图（Times New Roman 标注），可导出不同清晰度。">
+                        <i class="fas fa-chart-simple"></i>浓度梯度
+                    </button>
+                    <button type="button" id="det-download-all" class="fe-btn accent sm">
+                        <i class="fas fa-file-zipper"></i>打包下载全部裁剪图
+                    </button>
+                    <button type="button" id="det-export-csv" class="fe-btn ghost sm"
+                            data-tip-title="导出检测明细 CSV"
+                            data-tip="把每张图片、每个目标框的类别、置信度和坐标导出成表格，方便统计或写进报告。">
+                        <i class="fas fa-file-csv"></i>导出明细
+                    </button>
+                    <button type="button" id="det-copy-yolo" class="fe-btn ghost sm"
+                            data-tip-title="复制 YOLO 标签"
+                            data-tip="按 YOLO 训练格式复制全部标注（类别 归一化中心x 中心y 宽 高），可直接粘进 txt 文件使用。">
+                        <i class="fas fa-clipboard"></i>复制标签
+                    </button>
+                </div>
+
+                <!-- 分页条：始终显示，设置项永不消失 -->
+                <div class="fe-pager mt-2.5">
+                    <div class="grp">
+                        <label>每页
+                            <select id="det-result-page-size">
+                                <option value="5">5 张</option>
+                                <option value="10">10 张</option>
+                                <option value="15" selected>15 张</option>
+                                <option value="20">20 张</option>
+                                <option value="30">30 张</option>
+                                <option value="50">50 张</option>
+                                <option value="100">100 张</option>
+                            </select>
+                        </label>
+                        <label>每行
+                            <select id="det-result-cols"
+                                    data-tip-title="每行显示几张"
+                                    data-tip="简要平铺的每行卡片数；默认 5 列 ×3 行 = 每页 15 张。屏幕较窄时会自动降列以保证可读。">
+                                <option value="2">2 张</option>
+                                <option value="3">3 张</option>
+                                <option value="4">4 张</option>
+                                <option value="5" selected>5 张</option>
+                                <option value="6">6 张</option>
+                                <option value="8">8 张</option>
+                            </select>
+                        </label>
+                    </div>
+                    <span class="spacer"></span>
+                    <span id="det-result-pageinfo" class="info"></span>
+                    <div class="nav">
+                        <button id="det-result-prev">上一页</button>
+                        <button id="det-result-next">下一页</button>
+                    </div>
+                    <div class="grp">
+                        <label>跳至
+                            <input type="number" id="det-result-jump" min="1" value="1" style="width:58px">
+                            页
+                        </label>
+                    </div>
+                </div>
+                {# 兼容旧引用：pager 容器仍保留 id，但不再整体隐藏 #}
+                <div id="det-result-pager" class="hidden"></div>
+            </div>
+
+            <!-- 图片卡片 -->
+            <div id="det-images" class="fe-grid c5 mt-4"></div>
+            <p id="det-empty-result" class="hidden text-center py-10 text-gray-400 text-sm">
+                <i class="fas fa-inbox text-3xl block mb-2"></i>当前筛选条件下没有图片
+            </p>
+        </div>
+    </div>
+
+    <!-- ============================ 历史记录 ============================ -->
+    <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4 md:p-6">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <h3 class="text-lg font-semibold text-gray-800">
+                <i class="fas fa-clock-rotate-left text-primary-500 mr-2"></i>识别历史
+                <span class="text-xs font-normal text-gray-400 ml-1">（自动保存，可回看 / 重新下载 / 删除）</span>
+            </h3>
+            <div class="flex items-center gap-2">
+                <button id="det-hist-refresh" class="fe-btn ghost sm">
+                    <i class="fas fa-sync-alt"></i>刷新
+                </button>
+                <a href="{{ url_for('frame_extractor.history_page') }}#detect"
+                   class="fe-btn ghost sm">
+                    <i class="fas fa-arrow-right"></i>完整历史
+                </a>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 mb-3">
+            <input type="text" id="det-hist-q" placeholder="搜索文件名 / 模型 / 备注…"
+                   class="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs">
+            <select id="det-hist-status" class="px-3 py-1.5 border border-gray-300 rounded-lg text-xs">
+                <option value="">全部状态</option>
+                <option value="completed">全部成功</option>
+                <option value="partial">部分成功</option>
+                <option value="failed">失败</option>
+                <option value="interrupted">中断</option>
+            </select>
+            <input type="date" id="det-hist-from" class="px-3 py-1.5 border border-gray-300 rounded-lg text-xs" title="开始日期">
+            <input type="date" id="det-hist-to" class="px-3 py-1.5 border border-gray-300 rounded-lg text-xs" title="结束日期">
+        </div>
+
+        <div id="det-hist-stats" class="flex flex-wrap gap-2 mb-3 text-xs text-gray-500"></div>
+
+        <!-- 历史视图与分页设置（常驻，不随页数隐藏） -->
+        <div class="fe-toolbar mb-3 p-2.5 bg-gray-50 rounded-xl">
+            <div class="fe-tabs" id="det-hist-view-tabs">
+                <button class="fe-tab active" data-hview="list">
+                    <i class="fas fa-list mr-1"></i>列表</button>
+                <button class="fe-tab" data-hview="simple">
+                    <i class="fas fa-table-cells mr-1"></i>简要平铺</button>
+                <button class="fe-tab" data-hview="detail">
+                    <i class="fas fa-table-cells-large mr-1"></i>详细平铺</button>
+            </div>
+            <span class="spacer"></span>
+            <label class="flex items-center gap-1.5 text-xs text-gray-600">每页
+                <select id="det-hist-page-size" class="px-2 py-1 border border-gray-300 rounded-lg text-xs">
+                    <option value="5">5 条</option>
+                    <option value="10">10 条</option>
+                    <option value="15" selected>15 条</option>
+                    <option value="20">20 条</option>
+                    <option value="30">30 条</option>
+                    <option value="50">50 条</option>
+                </select>
+            </label>
+            <label class="flex items-center gap-1.5 text-xs text-gray-600">每行
+                <select id="det-hist-simple-cols" class="px-2 py-1 border border-gray-300 rounded-lg text-xs">
+                    <option value="3">3 条</option>
+                    <option value="4">4 条</option>
+                    <option value="5" selected>5 条</option>
+                    <option value="6">6 条</option>
+                </select>
+            </label>
+            <label class="flex items-center gap-1.5 text-xs text-gray-600">详细每行
+                <select id="det-hist-detail-cols" class="px-2 py-1 border border-gray-300 rounded-lg text-xs">
+                    <option value="2">2 条</option>
+                    <option value="3" selected>3 条</option>
+                    <option value="4">4 条</option>
+                </select>
+            </label>
+        </div>
+
+        <div id="det-hist-list" class="space-y-2">
+            <div class="text-center py-8 text-gray-400">
+                <div class="spinner w-6 h-6 mx-auto mb-2"></div>加载中…
+            </div>
+        </div>
+
+        <div class="fe-pager mt-3">
+            <span class="grp text-[11px] text-gray-500">
+                <i class="fas fa-circle-info"></i>历史记录始终可翻页；调整上方「每页 / 每行」不会隐藏任何设置
+            </span>
+            <span class="spacer"></span>
+            <span id="det-hist-pageinfo" class="info"></span>
+            <div class="nav">
+                <button id="det-hist-prev">上一页</button>
+                <button id="det-hist-next">下一页</button>
+            </div>
+        </div>
+        <div id="det-hist-pager" class="hidden"></div>
+    </div>
+
+    </div><!-- /left column -->
+
+    <!-- ============================ 侧边提示 ============================ -->
+    <aside class="space-y-3 xl:sticky xl:top-20">
+        <div class="bg-white rounded-2xl border border-gray-200 p-4">
+            <h4 class="text-sm font-semibold text-gray-800 mb-3">
+                <i class="fas fa-lightbulb text-amber-400 mr-1"></i>使用小贴士
+            </h4>
+            <ul class="text-xs text-gray-500 space-y-2.5 leading-relaxed">
+                <li><b class="text-gray-700">多图一起传：</b>可以直接框选几十张，识别是逐张进行的，进度和结果会实时刷新。</li>
+                <li><b class="text-gray-700">先粗后细：</b>先用默认参数跑一遍，看标注图判断是漏检还是误检，再回来调参数。<b class="text-emerald-600">只重跑未检出/失败</b>可以省掉重复计算。</li>
+                <li><b class="text-gray-700">结果自动保存：</b>每张图识别完立即写入历史，浏览器崩了也不丢；可在下方历史里重新下载 ZIP。</li>
+                <li><b class="text-gray-700">默认 3×5：</b>结果默认「简要平铺」、每行 5 张、每页 15 张；分页条上的「每页 / 每行」随时可改。</li>
+                <li><b class="text-gray-700">点图看大图：</b>任意标注图 / 裁剪图点开即可放大、旋转、左右切换。</li>
+            </ul>
+        </div>
+        <div class="bg-white rounded-2xl border border-gray-200 p-4">
+            <h4 class="text-sm font-semibold text-gray-800 mb-3">
+                <i class="fas fa-gauge-high text-emerald-500 mr-1"></i>当前引擎
+            </h4>
+            <div id="det-accel" class="text-xs text-gray-500 leading-relaxed">读取中…</div>
+        </div>
+        <div class="bg-white rounded-2xl border border-gray-200 p-4">
+            <h4 class="text-sm font-semibold text-gray-800 mb-3">
+                <i class="fas fa-rotate text-primary-500 mr-1"></i>键盘快捷键
+            </h4>
+            <ul class="text-xs text-gray-500 space-y-2">
+                <li><kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴图片上传</li>
+                <li><kbd>Enter</kbd> 开始识别（清单非空时）</li>
+                <li><kbd>Shift</kbd>+<kbd>Enter</kbd> 只重跑未检出/失败</li>
+                <li><kbd>←</kbd> <kbd>→</kbd> 大图切换 · <kbd>PgUp</kbd>/<kbd>PgDn</kbd> 翻页</li>
+                <li><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> 缩放 / 适应</li>
+                <li><kbd>R</kbd> 旋转 · <kbd>Esc</kbd> 关闭</li>
+            </ul>
+        </div>
+    </aside>
+    </div><!-- /grid -->
+
+    <!-- ============================ 下载选项弹窗 ============================ -->
+    <div id="det-dl-modal" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between px-5 py-3.5 border-b">
+                <h3 class="font-semibold text-gray-800">
+                    <i class="fas fa-file-zipper text-primary-500 mr-2"></i>打包下载选项
+                </h3>
+                <button id="det-dl-close" class="text-gray-400 hover:text-gray-600 p-1">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="p-5 space-y-4 text-sm">
+                <div>
+                    {{ plabel('文件夹组织方式', '文件夹组织方式',
+                              '决定 ZIP 里裁剪图怎么分文件夹，三种都包含完全相同的图片。',
+                              '按类别 → 直接可作为分类训练数据集；按图片 → 便于逐张核对；平铺 → 全部放在一个文件夹。') }}
+                    <div class="mt-2 space-y-1.5">
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input type="radio" name="det-layout" value="class" class="accent-emerald-500" checked>
+                            <span class="text-xs">按类别分文件夹 <code class="text-[11px] text-gray-400">crops/类别/…</code>（推荐）</span>
+                        </label>
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input type="radio" name="det-layout" value="image" class="accent-emerald-500">
+                            <span class="text-xs">按图片分文件夹 <code class="text-[11px] text-gray-400">crops/图片名/…</code></span>
+                        </label>
+                        <label class="flex items-center gap-2 cursor-pointer">
+                            <input type="radio" name="det-layout" value="flat" class="accent-emerald-500">
+                            <span class="text-xs">全部平铺在 <code class="text-[11px] text-gray-400">crops/</code></span>
+                        </label>
+                    </div>
+                </div>
+                <div class="space-y-2">
+                    <label class="flex items-center gap-2 cursor-pointer text-xs">
+                        <input type="checkbox" id="det-dl-annotated" class="accent-emerald-500" checked>
+                        附带标注预览图 <span class="text-gray-400">annotated/</span>
+                        {{ tip('标注预览图', '把检测框画在原图上的预览图，方便人工核对识别效果。') }}
+                    </label>
+                    <label class="flex items-center gap-2 cursor-pointer text-xs">
+                        <input type="checkbox" id="det-dl-labels" class="accent-emerald-500" checked>
+                        附带 YOLO 标签 <span class="text-gray-400">labels/*.txt</span>
+                        {{ tip('YOLO 标签', '每个图片对应一个 txt，内容为「类别编号 归一化中心x 中心y 宽 高」，可直接用于训练或微调模型。') }}
+                    </label>
+                    <label class="flex items-center gap-2 cursor-pointer text-xs">
+                        <input type="checkbox" id="det-dl-onlycurrent" class="accent-emerald-500">
+                        只下载当前筛选出的图片 <span class="text-gray-400" id="det-dl-filterinfo"></span>
+                        {{ tip('只下载当前筛选', '勾选后，ZIP 里只包含当前「全部/有检出/未检出/失败」筛选中可见的图片（全部页，不只是当前页）。') }}
+                    </label>
+                    <label class="flex items-center gap-2 cursor-pointer text-xs">
+                        <input type="checkbox" id="det-dl-onlypicked" class="accent-emerald-500">
+                        只下载已勾选的裁剪图 <span class="text-gray-400" id="det-dl-pickinfo"></span>
+                        {{ tip('只下载已勾选', '在「浓度梯度」中勾选过的裁剪图（页面勾选状态会自动带入），ZIP 只包含这几张，全部平铺在 crops/ 目录。若没有勾选任何裁剪图，此选项自动失效并下载全部。') }}
+                    </label>
+                </div>
+                <div class="fe-hint">
+                    <i class="fas fa-circle-info"></i>
+                    <div>ZIP 内同时包含 <code>metadata.json</code>（全部参数与坐标）、<code>detections.csv</code>（检测明细表）和 <code>classes.txt</code>（类别序号对照）。</div>
+                </div>
+            </div>
+            <div class="px-5 py-3.5 border-t flex justify-end gap-2 bg-gray-50">
+                <button id="det-dl-cancel" class="fe-btn ghost sm">取消</button>
+                <button id="det-dl-ok" class="fe-btn accent sm"><i class="fas fa-download"></i>开始打包下载</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============================ 浓度梯度弹窗（左右双栏，预览不再满屏滚动） ============================ -->
+    <div id="det-grad-modal" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-2 sm:p-4">
+        <div class="bg-white rounded-2xl max-w-[1500px] w-full h-[94vh] flex flex-col overflow-hidden">
+            <div class="flex items-center justify-between px-4 sm:px-5 py-3 border-b shrink-0">
+                <h3 class="font-semibold text-gray-800">
+                    <i class="fas fa-chart-simple text-emerald-600 mr-2"></i>浓度梯度图
+                    <span class="text-xs font-normal text-gray-400 ml-2 hidden sm:inline">
+                        左侧选图与浓度列表 · 右侧参数与实时预览（无需来回滚动）
+                    </span>
+                </h3>
+                <div class="flex items-center gap-2">
+                    <button id="det-grad-clear" class="fe-btn ghost sm">
+                        <i class="fas fa-eraser"></i>清空勾选
+                    </button>
+                    <button id="det-grad-close" class="text-gray-400 hover:text-gray-600 p-1">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+            </div>
+
+            <div class="flex-1 min-h-0 overflow-y-auto p-4">
+                <div class="fe-grad-layout">
+                    <!-- ---------------- 左：选图 + 浓度列表 ---------------- -->
+                    <div class="space-y-4 min-w-0">
+                        <div class="fe-hint">
+                            <i class="fas fa-circle-info"></i>
+                            <div>
+                                从下方裁剪图中<b>勾选</b>需要的几张并<b>加入浓度列表</b>，在列表里为每张填写<b>浓度</b>；
+                                右侧参数一改，预览立即更新，确认后点「生成浓度梯度图」。生成结果会<b>保存并附属到这条识别记录</b>。
+                            </div>
+                        </div>
+
+                        <div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                <p class="text-sm font-medium text-gray-700">
+                                    <i class="fas fa-crop-simple mr-1 text-emerald-500"></i>可选裁剪图
+                                    <span class="text-xs text-gray-400 font-normal" id="det-grad-total"></span>
+                                </p>
+                                <div class="flex flex-wrap items-center gap-2">
+                                    <input type="text" id="det-grad-q" placeholder="筛选文件名 / 置信度…"
+                                           class="px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs w-40 sm:w-48">
+                                    <label class="flex items-center gap-1 text-xs text-gray-500">
+                                        <input type="checkbox" id="det-grad-onlypicked" class="accent-emerald-500">
+                                        只显示已选
+                                    </label>
+                                    <label class="flex items-center gap-1 text-xs text-gray-500">每行
+                                        <select id="det-grad-cols" class="px-2 py-1 border border-gray-300 rounded-lg text-xs">
+                                            <option value="4">4</option>
+                                            <option value="6" selected>6</option>
+                                            <option value="8">8</option>
+                                            <option value="10">10</option>
+                                        </select>
+                                    </label>
+                                </div>
+                            </div>
+                            <div id="det-grad-crops" class="fe-grid c6"
+                                 style="max-height:min(40vh,360px);overflow-y:auto;padding:2px"></div>
+                            <div class="fe-pager mt-2">
+                                <span class="grp text-[11px] text-gray-500" id="det-grad-cropinfo"></span>
+                                <span class="spacer"></span>
+                                <label>每页
+                                    <select id="det-grad-page-size">
+                                        <option value="24">24 张</option>
+                                        <option value="48" selected>48 张</option>
+                                        <option value="96">96 张</option>
+                                        <option value="200">200 张</option>
+                                    </select>
+                                </label>
+                                <div class="nav">
+                                    <button id="det-grad-prev">上一页</button>
+                                    <button id="det-grad-next">下一页</button>
+                                </div>
+                            </div>
+                            <div class="flex justify-end mt-2">
+                                <button id="det-grad-add" class="fe-btn emerald sm">
+                                    <i class="fas fa-plus"></i>加入浓度列表（<span id="det-grad-pickedcount">0</span>）
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="fe-divider"></div>
+
+                        <div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                <p class="text-sm font-medium text-gray-700">
+                                    <i class="fas fa-list-ol mr-1 text-primary-500"></i>浓度列表
+                                    <span class="text-xs text-gray-400 font-normal">（按浓度递增排列）</span>
+                                </p>
+                                <div class="flex items-center gap-2">
+                                    <button id="det-grad-csv" class="fe-btn ghost sm"
+                                            data-tip-title="导出浓度对照 CSV"
+                                            data-tip="把「浓度 ↔ 裁剪图文件名 ↔ 置信度」导出成表格，可直接作为浓度-图像数据集的索引。">
+                                        <i class="fas fa-file-csv"></i>导出对照 CSV
+                                    </button>
+                                    <button id="det-grad-sort" class="fe-btn ghost sm">
+                                        <i class="fas fa-arrow-down-short-wide"></i>按浓度排序
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="det-grad-items" class="space-y-2" style="max-height:min(34vh,320px);overflow-y:auto">
+                                <p class="text-xs text-gray-400 py-4 text-center">还没有添加任何比色皿，先在上方勾选并加入</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ---------------- 右：实时预览 + 参数 + 结果 ---------------- -->
+                    <aside class="fe-grad-side">
+                        <div>
+                            <div class="flex items-center justify-between mb-1.5">
+                                <p class="text-xs font-medium text-gray-600">
+                                    <i class="fas fa-eye mr-1"></i>实时预览
+                                    <span class="text-gray-400 font-normal">（随右侧设置即时更新）</span>
+                                </p>
+                                <div class="flex items-center gap-1.5">
+                                    <button type="button" id="det-grad-zoom" class="fe-btn ghost xs"
+                                            data-tip-title="预览大小"
+                                            data-tip="在「完整可见 / 放大」之间切换。完整可见时整张梯度图缩放到框内，不需要滚动就能看全。">
+                                        <i class="fas fa-up-right-and-down-left-from-center"></i>放大
+                                    </button>
+                                    <button type="button" id="det-grad-offset-reset" class="fe-btn ghost xs"
+                                            data-tip-title="重置标注位置"
+                                            data-tip="把拖拽过的浓度文字位置恢复为 0,0。">
+                                        <i class="fas fa-rotate-left"></i>重置位置
+                                    </button>
+                                </div>
+                            </div>
+                            <div id="det-grad-live" class="fe-stage fit">
+                                <p class="text-[11px] text-gray-500 text-center px-3">
+                                    先在左侧勾选比色皿并加入浓度列表，这里会实时预览标注效果
+                                </p>
+                            </div>
+                            <p class="text-[10.5px] text-gray-400 mt-1.5">
+                                <i class="fas fa-hand-pointer mr-1"></i>可直接在预览图上<b>拖动文字</b>微调位置
+                                <span class="fe-mono ml-1" id="det-grad-offset">偏移 0, 0</span>
+                            </p>
+                        </div>
+
+                        <div class="fe-divider"></div>
+
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <div>
+                                <label class="text-xs font-medium text-gray-600">标注位置</label>
+                                <select id="det-grad-pos" class="mt-1 w-full px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs">
+                                    <option value="middle">溶液颜色区域居中</option>
+                                    <option value="above">溶液上方比色皿空白处</option>
+                                    <option value="below" selected>比色皿下方空白处（推荐）</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600">背景</label>
+                                <select id="det-grad-bg" class="mt-1 w-full px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs">
+                                    <option value="white">白色</option>
+                                    <option value="black" selected>深色（荧光展示）</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600">字号 <span class="text-gray-400 font-normal" id="det-grad-fs-val">30</span></label>
+                                <input type="range" id="det-grad-fs" min="14" max="64" value="30"
+                                       class="mt-1.5 w-full accent-emerald-500">
+                                <div class="flex justify-between text-[10px] text-gray-400">
+                                    <span>小</span><span id="det-grad-fs-sel" class="text-emerald-600 fe-mono">30</span><span>大</span>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600">比色皿间距 <span class="text-gray-400 font-normal" id="det-grad-gap-val">14</span></label>
+                                <input type="range" id="det-grad-gap" min="0" max="80" value="14"
+                                       class="mt-1.5 w-full accent-emerald-500">
+                                <div class="flex justify-between text-[10px] text-gray-400">
+                                    <span>挨着(0)</span><span class="text-emerald-600 fe-mono">px</span><span>宽松</span>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600">单位</label>
+                                <input type="text" id="det-grad-unit" placeholder="如 μM（留空不显示）"
+                                       class="mt-1 w-full px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs">
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600">导出清晰度</label>
+                                <select id="det-grad-scale" class="mt-1 w-full px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs">
+                                    <option value="1">标清 1×</option>
+                                    <option value="2" selected>高清 2×</option>
+                                    <option value="3">超清 3×</option>
+                                    <option value="4">印刷级 4×</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <button id="det-grad-run" class="fe-btn cta w-full justify-center">
+                            <i class="fas fa-wand-magic-sparkles"></i>生成浓度梯度图
+                        </button>
+
+                        <div id="det-grad-result" class="hidden space-y-2">
+                            <div id="det-grad-preview" class="fe-stage wide hug">
+                                <img id="det-grad-img" src="" alt="浓度梯度图">
+                            </div>
+                            <p class="text-[11px] text-gray-500" id="det-grad-meta"></p>
+                            <div class="flex gap-2">
+                                <button id="det-grad-download" class="fe-btn accent sm flex-1 justify-center">
+                                    <i class="fas fa-download"></i>下载 PNG
+                                </button>
+                                <button id="det-grad-new" class="fe-btn ghost sm">
+                                    <i class="fas fa-plus"></i>再生成一张
+                                </button>
+                            </div>
+                        </div>
+
+                        <div id="det-grad-history" class="hidden">
+                            <div class="fe-divider"></div>
+                            <p class="text-xs font-medium text-gray-700 mb-2">
+                                <i class="fas fa-clock-rotate-left mr-1 text-primary-500"></i>本记录已生成的梯度图
+                            </p>
+                            <div id="det-grad-history-list" class="grid grid-cols-2 gap-2"></div>
+                        </div>
+                    </aside>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- ============================ 视频批次浓度梯度弹窗 ============================ -->
+    <div id="vgrad-modal" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-2 sm:p-4">
+        <div class="bg-white rounded-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden">
+            <div class="flex items-center justify-between px-5 py-3.5 border-b shrink-0">
+                <div class="min-w-0">
+                    <h3 class="font-semibold text-gray-800">
+                        <i class="fas fa-chart-simple text-emerald-600 mr-2"></i>视频批次浓度梯度
+                    </h3>
+                    <p class="text-xs text-gray-500 mt-0.5">
+                        选一个批次（一次任务里的多个视频）→ 勾选要参与的视频并确认浓度 → 按浓度从低到高生成对比图
+                    </p>
+                </div>
+                <button id="vgrad-close" class="text-gray-400 hover:text-gray-600 p-1">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+
+            <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5">
+                <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-4 items-start">
+                    <!-- 左：批次 + 视频清单 -->
+                    <div class="space-y-3 min-w-0">
+                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <div class="sm:col-span-1">
+                                <label class="text-xs font-medium text-gray-600">选择批次</label>
+                                <select id="vgrad-batch" class="mt-1 w-full px-2.5 py-1.5 border border-gray-300 rounded-lg text-sm"></select>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600">代表图来源</label>
+                                <select id="vgrad-source" class="mt-1 w-full px-2.5 py-1.5 border border-gray-300 rounded-lg text-sm"></select>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600">取哪一张</label>
+                                <select id="vgrad-pick" class="mt-1 w-full px-2.5 py-1.5 border border-gray-300 rounded-lg text-sm">
+                                    <option value="middle" selected>中间一张（推荐）</option>
+                                    <option value="first">第一张</option>
+                                    <option value="last">最后一张</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button id="vgrad-refresh" class="fe-btn ghost sm">
+                                <i class="fas fa-rotate"></i>刷新批次
+                            </button>
+                            <button id="vgrad-all" class="fe-btn ghost sm">
+                                <i class="fas fa-check-double"></i>全选可用
+                            </button>
+                            <button id="vgrad-none" class="fe-btn ghost sm">
+                                <i class="fas fa-xmark"></i>清空选择
+                            </button>
+                            <span id="vgrad-count" class="text-xs text-gray-400"></span>
+                        </div>
+
+                        <div id="vgrad-videos" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5"></div>
+                        <p id="vgrad-empty" class="hidden text-sm text-gray-400 py-8 text-center">
+                            还没有可用的批次：先在「提取帧」页一次上传多个视频并等待处理完成。
+                        </p>
+                    </div>
+
+                    <!-- 右：参数 + 结果 -->
+                    <aside class="space-y-3">
+                        <div class="p-3 rounded-xl border border-gray-200 space-y-2.5">
+                            <div>
+                                <label class="text-xs font-medium text-gray-600">浓度单位</label>
+                                <input type="text" id="vgrad-unit" placeholder="如 μM（留空不显示）"
+                                       class="mt-1 w-full px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs">
+                            </div>
+                            <div class="grid grid-cols-2 gap-2">
+                                <div>
+                                    <label class="text-xs font-medium text-gray-600">标注位置</label>
+                                    <select id="vgrad-pos" class="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-lg text-xs">
+                                        <option value="below" selected>比色皿下方</option>
+                                        <option value="above">比色皿上方</option>
+                                        <option value="middle">溶液区域居中</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="text-xs font-medium text-gray-600">背景</label>
+                                    <select id="vgrad-bg" class="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-lg text-xs">
+                                        <option value="black" selected>深色（暗场）</option>
+                                        <option value="white">白色</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-3 gap-2">
+                                <div>
+                                    <label class="text-xs font-medium text-gray-600">字号</label>
+                                    <input type="number" id="vgrad-fs" value="30" min="8" max="64"
+                                           class="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-lg text-xs">
+                                </div>
+                                <div>
+                                    <label class="text-xs font-medium text-gray-600">间距</label>
+                                    <input type="number" id="vgrad-gap" value="14" min="0" max="80"
+                                           class="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-lg text-xs">
+                                </div>
+                                <div>
+                                    <label class="text-xs font-medium text-gray-600">清晰度</label>
+                                    <select id="vgrad-scale" class="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-lg text-xs">
+                                        <option value="1">1×</option>
+                                        <option value="2" selected>2×</option>
+                                        <option value="3">3×</option>
+                                        <option value="4">4×</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600">图名（可选）</label>
+                                <input type="text" id="vgrad-name" placeholder="如 第一批 0-150 μM"
+                                       class="mt-1 w-full px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs">
+                            </div>
+                            <div class="pt-1 border-t border-gray-100">
+                                <label class="flex items-start gap-2 cursor-pointer">
+                                    <input type="checkbox" id="vgrad-align" checked
+                                           class="mt-0.5 w-4 h-4 accent-emerald-500">
+                                    <span class="text-xs text-gray-600 leading-snug">
+                                        整支比色皿等宽、等高对齐
+                                        <span class="block text-[11px] text-gray-400">
+                                            以每张图里的整支比色皿（玻璃皿体）为基准：统一皿体宽度与高度，底边对齐到同一条线；裁剪图若切掉了皿口，会自动改用同一视频中完整的裁剪图
+                                        </span>
+                                    </span>
+                                </label>
+                            </div>
+                            <div class="pt-1 border-t border-gray-100">
+                                <label class="flex items-start gap-2 cursor-pointer">
+                                    <input type="checkbox" id="vgrad-surface" checked
+                                           class="mt-0.5 w-4 h-4 accent-emerald-500">
+                                    <span class="text-xs text-gray-600 leading-snug">
+                                        液面高度也对齐
+                                        <span class="block text-[11px] text-gray-400">
+                                            每支装液量略有差别，把液面挪到同一条线上（只动画面里的位置，不改颜色和液柱粗细）；关掉就保留原始装液高度
+                                        </span>
+                                    </span>
+                                </label>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600">溶液颜色（用于定位比色皿）</label>
+                                <select id="vgrad-liquid" class="mt-1 w-full px-2 py-1.5 border border-gray-300 rounded-lg text-xs">
+                                    <option value="warm" selected>黄 / 橙（默认）</option>
+                                    <option value="saturated">蓝 / 绿 / 其他饱和色</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div id="vgrad-preview-wrap" class="hidden space-y-1.5">
+                            <div class="flex items-center justify-between">
+                                <p class="text-xs font-medium text-gray-600">
+                                    <i class="fas fa-eye mr-1 text-primary-500"></i>实时预览
+                                </p>
+                                <span id="vgrad-preview-state" class="text-[11px] text-gray-400"></span>
+                            </div>
+                            <div class="fe-stage wide hug">
+                                <img id="vgrad-preview" src="" alt="浓度梯度预览">
+                            </div>
+                        </div>
+
+                        <button id="vgrad-run" class="fe-btn cta w-full">
+                            <i class="fas fa-wand-magic-sparkles"></i>生成浓度梯度图
+                        </button>
+                        <p id="vgrad-status" class="text-xs text-gray-500"></p>
+
+                        <div id="vgrad-result" class="hidden space-y-2">
+                            <div class="fe-stage wide hug">
+                                <img id="vgrad-img" src="" alt="浓度梯度图">
+                            </div>
+                            <p id="vgrad-meta" class="text-[11px] text-gray-500"></p>
+                            <div class="flex gap-2">
+                                <a id="vgrad-download" class="fe-btn accent sm flex-1" href="#" download>
+                                    <i class="fas fa-download"></i>下载 PNG
+                                </a>
+                            </div>
+                        </div>
+
+                        <div id="vgrad-history-wrap" class="hidden">
+                            <div class="fe-divider"></div>
+                            <p class="text-xs font-medium text-gray-700 mb-2">
+                                <i class="fas fa-clock-rotate-left mr-1 text-primary-500"></i>已生成的梯度图
+                            </p>
+                            <div id="vgrad-history" class="grid grid-cols-2 gap-2"></div>
+                        </div>
+                    </aside>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/detect.js') }}"></script>
+<script src="{{ url_for('static', filename='js/gradient-batch.js') }}"></script>
+{% endblock %}

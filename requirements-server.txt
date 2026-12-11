@@ -1,0 +1,27 @@
+# ==================================================================
+# 视频帧提取器 服务器依赖（Linux / CPU）
+# 安装： .venv/bin/pip install -r requirements-server.txt
+#
+# 与桌面版 requirements.txt 的差别：
+#   * 不含 torch / torchvision / ultralytics：服务器不做 .pt -> ONNX 转换；
+#   * 不含 onnxruntime-directml（仅 Windows 可用），改用 CPU 版 onnxruntime；
+#   * 额外安装 gunicorn 作为 WSGI 服务器。
+# ==================================================================
+
+# Web 框架
+Flask==3.1.3
+Werkzeug>=3.0
+Jinja2>=3.1
+itsdangerous>=2.2
+click>=8.1
+
+# 图像处理（OpenCV 无界面版，服务器不需要 X11）
+numpy==1.26.4
+opencv-python-headless==4.10.0.84
+pillow==11.3.0
+
+# CPU 推理
+onnxruntime==1.19.2
+
+# WSGI 服务器（必须单 worker：任务状态与后台线程都在进程内）
+gunicorn==23.0.0

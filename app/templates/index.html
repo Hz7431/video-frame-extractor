@@ -1,14 +1,41 @@
 {% extends "base.html" %}
+{% from "_macros.html" import tip %}
 
 {% block title %}视频帧提取 - 智能帧选择器{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto px-4 py-8">
     <!-- Header -->
-    <div class="text-center mb-8 slide-up">
+    <div class="text-center mb-6 slide-up">
         <h2 class="text-3xl font-bold text-gray-900 mb-2">视频帧提取工具</h2>
         <p class="text-gray-600">上传视频，智能筛选高质量帧，一键导出用于图像识别训练</p>
     </div>
+
+    <!-- 3 步引导：最重要的操作顺序放在最显眼的位置 -->
+    <div class="fe-flow-strip slide-up">
+        <div class="fe-flow-step">
+            <span class="no">1</span>
+            <span class="tx"><b>拖入视频</b>（可一次选多个，同一次实验一起传）</span>
+        </div>
+        <div class="fe-flow-step">
+            <span class="no">2</span>
+            <span class="tx">填<b>提取帧数</b>；需要裁剪就打开「自动裁剪目标」</span>
+        </div>
+        <div class="fe-flow-step">
+            <span class="no">3</span>
+            <span class="tx">点<b>开始提取帧</b> → 结束后一键下载 ZIP</span>
+        </div>
+    </div>
+    <p class="text-center text-xs text-gray-400 mb-6 -mt-3">
+        第一次使用？<a href="{{ url_for('frame_extractor.help_page') }}"
+        class="text-primary-500 hover:text-primary-600 underline">先看使用指南（3 分钟）</a>
+        · 只有照片？去<a href="{{ url_for('frame_extractor.detect_page') }}"
+        class="text-primary-500 hover:text-primary-600 underline">在线识别</a>
+    </p>
+
+    <!-- Acceleration banner -->
+    <div id="accel-banner"
+         class="hidden mb-6 rounded-xl px-4 py-3 text-sm flex items-start space-x-3 slide-up"></div>
 
     <!-- Upload Section -->
     <div id="upload-section" class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 md:p-8 slide-up">
@@ -23,7 +50,13 @@
                     <p class="text-gray-500 mt-1">或点击选择文件，支持一次选择多个视频</p>
                 </div>
                 <p class="text-sm text-gray-400">
-                    支持 MP4, AVI, MOV, MKV, WEBM 等格式 · 单个最大 500MB · 可批量上传
+                    支持 MP4, AVI, MOV, MKV, WEBM 等格式 · 单个最大 {{ max_video_mb }}MB · 可批量上传
+                </p>
+                <p class="text-xs text-gray-400">
+                    <a href="{{ url_for('frame_extractor.compress_page') }}"
+                       class="text-primary-500 hover:text-primary-600">
+                        <i class="fas fa-compress mr-1"></i>视频太大？先去批量压缩
+                    </a>
                 </p>
                 <button type="button" id="select-file-btn"
                         class="bg-primary-500 hover:bg-primary-600 text-white px-6 py-2.5 rounded-lg font-medium transition-colors inline-flex items-center space-x-2">
@@ -63,7 +96,7 @@
                 <div>
                     <label class="block text-sm font-medium text-gray-700 mb-2">
                         <i class="fas fa-images mr-1 text-gray-400"></i>提取帧数
-                        <span class="text-gray-400 font-normal">（建议 10-50 张）</span>
+                        <span class="text-gray-400 font-normal">（建议 10-50 张）</span>{{ tip('提取帧数', '希望每个视频最终输出多少张清晰照片，可填 1 ~ 500。', '按视频长度和样品数量估：每个样品留 2~5 张比较稳；清晰稳定画面不足时会按实际数量交付并在结果里标注。') }}
                     </label>
                     <div class="flex items-center space-x-3">
                         <input type="range" id="frame-count-slider" min="1" max="500" value="20"
@@ -80,8 +113,8 @@
                 <!-- Smart Selection -->
                 <div class="flex items-center justify-between p-4 bg-gray-50 rounded-xl">
                     <div>
-                        <label class="text-sm font-medium text-gray-700">
-                            <i class="fas fa-magic mr-1 text-purple-500"></i>智能帧筛选
+                        <label class="text-sm font-medium text-gray-700 flex items-center">
+                            <i class="fas fa-magic mr-1 text-purple-500"></i>智能帧筛选{{ tip('智能帧筛选', '自动识别画面中的稳定停留段，剔除模糊、抖动、手入镜的过渡帧；关闭后变成等间隔抽帧。', '手持拍摄或拍摄过程中有对焦动作时务必开启。') }}
                         </label>
                         <p class="text-xs text-gray-500 mt-1">自动过滤模糊/抖动/遮挡的帧</p>
                     </div>
@@ -91,27 +124,75 @@
                     </label>
                 </div>
 
-                <!-- YOLO Cuvette Crop -->
+                <!-- YOLO Crop -->
                 <div id="crop-option-block" class="p-4 bg-gray-50 rounded-xl">
                     <div class="flex items-center justify-between">
                         <div>
-                            <label class="text-sm font-medium text-gray-700">
-                                <i class="fas fa-crop-alt mr-1 text-emerald-600"></i>自动裁剪比色皿（YOLO）
+                            <label class="text-sm font-medium text-gray-700 flex items-center">
+                                <i class="fas fa-crop-alt mr-1 text-emerald-600"></i>YOLO 识别并裁剪目标区域{{ tip('YOLO 识别并裁剪', '在抽帧的同时用所选模型把目标区域抠出来，裁剪图存进 ZIP 的 crops/ 文件夹，可直接作为训练数据。', '开启后处理时间会变长；不需要抠图时保持关闭最快。') }}
                             </label>
-                            <p class="text-xs text-gray-500 mt-1">识别并裁剪出目标区域，裁剪图存入 ZIP 的 crops/ 文件夹，可直接用于训练</p>
+                            <p class="text-xs text-gray-500 mt-1">用所选模型在线识别（支持一个或多个目标），裁剪图存入 ZIP 的 crops/ 文件夹，可直接用于训练</p>
                         </div>
                         <label class="relative inline-flex items-center cursor-pointer">
                             <input type="checkbox" id="crop-cuvette" class="sr-only peer">
                             <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
                         </label>
                     </div>
-                    <div id="crop-class-row" class="hidden mt-3 flex items-center gap-3">
-                        <label class="text-xs font-medium text-gray-600">裁剪对象</label>
-                        <select id="crop-class" class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-400 focus:border-emerald-400">
-                            <option value="Cuvette" selected>比色皿（整体）</option>
-                            <option value="Solution">溶液（液面区域）</option>
-                        </select>
-                        <span class="text-xs text-gray-400">识别不到的帧保留原图并在结果中提示</span>
+                    <div id="crop-options" class="hidden mt-4 space-y-4">
+                        <div>
+                            <label class="text-xs font-medium text-gray-600 flex items-center gap-1">识别模型{{ tip('识别模型', '用哪个 YOLO 权重来框选目标；可在「模型库」上传自己训练的权重后在这里切换。', '换模型不需要重新安装软件。') }}</label>
+                            <select id="crop-model" class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-400 focus:border-emerald-400"></select>
+                            <p class="text-xs text-gray-400 mt-1">可在「模型库」页面上传自己的 YOLO 权重（.onnx / .pt）并设为默认</p>
+                        </div>
+                        <div>
+                            <label class="text-xs font-medium text-gray-600 flex items-center gap-1">识别类别（可多选）{{ tip('识别类别', '只裁剪指定类别的目标，多类别模型才有意义；不勾选则用模型里的第一个类别。') }}</label>
+                            <div id="crop-classes" class="flex flex-wrap gap-2 mt-1.5"></div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="text-xs font-medium text-gray-600 flex items-center gap-1">裁剪模式{{ tip('裁剪模式', '每帧最优目标：一帧里每个类别只保留得分最高的那个框；全部目标：一帧里的所有目标都保留。', '一个画面只有一个比色皿选前者；一排比色皿同时入镜选后者。') }}</label>
+                                <select id="crop-mode" class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-400">
+                                    <option value="single">每帧最优目标</option>
+                                    <option value="multi">全部目标（一帧多个）</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600 flex items-center gap-1">外扩边距{{ tip('裁剪外扩边距（margin）', '裁剪时在检测框外额外留出的空白比例，按框自身宽高计算；0 = 严格按模型框裁剪，不留多余背景。', '想多留一点边缘（避免裁得太紧）可填 0.05，即多留 5%；上限 0.5。') }}</label>
+                                <input type="number" id="crop-margin" value="0" step="0.01" min="0" max="0.5"
+                                       class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-400">
+                                <p class="text-xs text-gray-400 mt-1">0 = 不留白（默认）</p>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600 flex items-center gap-1">置信度阈值{{ tip('置信度阈值（conf）', '只保留模型得分高于这个值的目标，范围 0.05 ~ 0.95。', '调高 → 框更少但更准，可能漏检；调低 → 框更多但可能误检。默认 0.35。') }}</label>
+                                <input type="number" id="crop-conf" value="0.35" step="0.05" min="0.05" max="0.95"
+                                       class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-400">
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600 flex items-center gap-1">生成标注预览图{{ tip('标注预览图', '把检测框画在原图上另存一份到 ZIP 的 annotated/ 文件夹，方便人工核对识别效果。') }}</label>
+                                <select id="crop-annotate" class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-400">
+                                    <option value="false">否</option>
+                                    <option value="true">是（annotated/ 文件夹）</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600 flex items-center gap-1">多角度增强识别{{ tip('多角度增强', '对侧向、倾斜、远距离的目标做旋转 × 多尺度增强推理，命中率更高。', '代价是耗时约为单次推理的 20 倍，建议只在漏检严重时开启。') }}</label>
+                                <select id="crop-enhance" class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-400">
+                                    <option value="false">关闭（默认，快速，每帧识别 1 次）</option>
+                                    <option value="true">开启（旋转/多尺度，更慢但侧向或远距离目标更稳）</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="text-xs font-medium text-gray-600 flex items-center gap-1">裁剪图方向{{ tip('裁剪图方向', '横向的比色皿（检测框宽>高）自动逆时针旋转 90°，保存为竖直方向、溶液在下方，与在线识别一致；也可以指定固定角度。', '「自动转正」是默认推荐；选「保持原样」则完全按检测框裁剪不旋转。') }}</label>
+                                <select id="crop-rotate" class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-emerald-400">
+                                    <option value="auto" selected>自动转正·溶液在下（推荐）</option>
+                                    <option value="none">保持原样（不旋转）</option>
+                                    <option value="90">固定旋转 90°</option>
+                                    <option value="180">固定旋转 180°</option>
+                                    <option value="270">固定旋转 270°</option>
+                                </select>
+                            </div>
+                        </div>
+                        <p class="text-xs text-gray-400">识别不到的帧保留原图并在结果中提示；多目标模式下同一帧的多个目标会写入同名文件并自动加 _t2/_t3 后缀</p>
                     </div>
                 </div>
             </div>
@@ -146,7 +227,7 @@
 
             <!-- Start Button -->
             <button type="button" id="start-processing-btn"
-                    class="w-full bg-primary-500 hover:bg-primary-600 disabled:bg-gray-300 text-white py-3 rounded-xl font-medium transition-colors flex items-center justify-center space-x-2 text-lg">
+                    class="w-full bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 disabled:from-gray-300 disabled:to-gray-300 text-white py-3.5 rounded-xl font-bold shadow-lg shadow-emerald-500/25 transition-all flex items-center justify-center space-x-2 text-lg">
                 <i class="fas fa-play"></i>
                 <span>开始提取帧</span>
             </button>
@@ -226,6 +307,33 @@
             </div>
         </div>
 
+        <!-- Crop Statistics -->
+        <div id="crop-stats-section" class="hidden mb-6 p-4 bg-emerald-50 border border-emerald-200 rounded-xl">
+            <h4 class="text-sm font-semibold text-emerald-800 mb-3">
+                <i class="fas fa-chart-bar mr-1"></i>裁剪效果统计
+                <span id="crop-stats-model" class="ml-2 text-xs font-normal text-emerald-600"></span>
+            </h4>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div class="text-center p-2 bg-white rounded-lg">
+                    <div id="cs-rate" class="text-xl font-bold text-emerald-600">--</div>
+                    <div class="text-xs text-gray-500">检出率</div>
+                </div>
+                <div class="text-center p-2 bg-white rounded-lg">
+                    <div id="cs-total" class="text-xl font-bold text-emerald-600">--</div>
+                    <div class="text-xs text-gray-500">裁剪总数</div>
+                </div>
+                <div class="text-center p-2 bg-white rounded-lg">
+                    <div id="cs-conf" class="text-xl font-bold text-emerald-600">--</div>
+                    <div class="text-xs text-gray-500">平均置信度</div>
+                </div>
+                <div class="text-center p-2 bg-white rounded-lg">
+                    <div id="cs-missed" class="text-xl font-bold text-emerald-600">--</div>
+                    <div class="text-xs text-gray-500">未检出帧</div>
+                </div>
+            </div>
+            <p id="crop-stats-detail" class="text-xs text-emerald-700 mt-2"></p>
+        </div>
+
         <!-- Warnings -->
         <div id="result-warnings" class="hidden mb-6 bg-yellow-50 border border-yellow-200 rounded-lg p-4">
             <div class="flex items-start">
@@ -234,23 +342,41 @@
             </div>
         </div>
 
+        <!-- 提取新视频（置顶便捷入口，提取完成后常驻） -->
+        <div class="mb-4">
+            <button type="button" id="new-extraction-btn"
+                    class="w-full bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 active:from-emerald-700 active:to-emerald-800 text-white py-3.5 rounded-xl font-bold transition-all flex items-center justify-center space-x-2 shadow-lg shadow-emerald-500/25">
+                <i class="fas fa-plus-circle text-lg"></i>
+                <span>提取新视频</span>
+            </button>
+            <p class="text-[11px] text-gray-400 mt-1.5 text-center">
+                <i class="fas fa-circle-arrow-up mr-1"></i>重新选择视频并开始新的提取任务
+            </p>
+        </div>
+
         <!-- Actions -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <a id="download-btn" href="#"
-               class="bg-primary-500 hover:bg-primary-600 text-white py-3 rounded-xl font-medium transition-colors flex items-center justify-center space-x-2">
-                <i class="fas fa-download"></i>
+               class="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white py-3.5 rounded-xl font-bold shadow-lg shadow-blue-500/25 transition-all flex items-center justify-center space-x-2">
+                <i class="fas fa-download text-lg"></i>
                 <span>下载 ZIP 压缩包</span>
             </a>
             <button type="button" id="view-frames-btn"
-                    class="border border-gray-300 hover:bg-gray-50 text-gray-700 py-3 rounded-xl font-medium transition-colors flex items-center justify-center space-x-2">
+                    class="border-2 border-primary-200 hover:border-primary-400 hover:bg-primary-50 text-primary-700 py-3.5 rounded-xl font-semibold transition-colors flex items-center justify-center space-x-2">
                 <i class="fas fa-images"></i>
                 <span>查看所有帧</span>
             </button>
+            <button type="button" id="crops-gallery-btn"
+                    class="hidden border-2 border-emerald-300 hover:bg-emerald-50 text-emerald-700 py-3.5 rounded-xl font-semibold transition-colors flex items-center justify-center space-x-2">
+                <i class="fas fa-crop-alt"></i>
+                <span>查看裁剪图</span>
+            </button>
+            <button type="button" id="reprocess-btn"
+                    class="hidden border border-gray-300 hover:bg-gray-50 text-gray-700 py-3.5 rounded-xl font-medium transition-colors flex items-center justify-center space-x-2">
+                <i class="fas fa-sync-alt"></i>
+                <span>重新识别并导出裁剪</span>
+            </button>
         </div>
-        <button type="button" id="new-extraction-btn"
-                class="w-full mt-3 text-gray-500 hover:text-primary-600 py-2 transition-colors text-sm">
-            <i class="fas fa-plus mr-1"></i>提取新视频
-        </button>
     </div>
 
     <!-- Batch Processing Section -->
@@ -277,6 +403,25 @@
             </div>
             <h3 class="text-xl font-semibold text-gray-800">批量处理结束</h3>
             <p id="batch-result-summary" class="text-gray-500 mt-1 text-sm"></p>
+            <p class="text-xs text-gray-400 mt-2">
+                <i class="fas fa-layer-group mr-1"></i>本次上传已记为一个批次：
+                <b id="batch-name-label" class="text-gray-600"></b>
+            </p>
+        </div>
+        <!-- Batch-level follow-ups: history keeps this batch as ONE row -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
+            <a id="batch-history-btn" href="#"
+               class="fe-btn ghost w-full hidden"
+               data-tip-title="在历史记录中查看本批次"
+               data-tip="这次上传的多个视频在历史记录里只占一行，点进去可以逐个查看每个视频的拆分详情、下载或删除。">
+                <i class="fas fa-clock-rotate-left"></i>历史记录中查看本批次
+            </a>
+            <a id="batch-gradient-btn" href="#"
+               class="fe-btn emerald w-full hidden"
+               data-tip-title="按浓度排序展示"
+               data-tip="把这批视频按浓度从低到高排成一张对比图（每个视频取一张代表图），直观比较不同浓度下的拍摄效果。">
+                <i class="fas fa-chart-simple"></i>生成浓度梯度对比图
+            </a>
         </div>
         <!-- Layout option: flat single folder vs grouped by video -->
         <div class="p-4 bg-gray-50 rounded-xl mb-4">
@@ -297,9 +442,28 @@
             </div>
         </div>
 
+        <!-- Crop layout option: crops/<class>/ vs flat into crops/ -->
+        <div class="p-4 bg-gray-50 rounded-xl mb-4">
+            <div class="flex items-center justify-between">
+                <div>
+                    <label class="text-sm font-medium text-gray-700">
+                        <i class="fas fa-tags mr-1 text-primary-500"></i>裁剪图按类别分文件夹
+                    </label>
+                    <p class="text-xs text-gray-500 mt-1">
+                        开启：裁剪图放入 <code>crops/类别/</code> 子目录（如 crops/item/）；
+                        关闭：所有裁剪图平铺在 <code>crops/</code> 同一目录
+                    </p>
+                </div>
+                <label class="relative inline-flex items-center cursor-pointer">
+                    <input type="checkbox" id="batch-crop-classify" class="sr-only peer" checked>
+                    <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none peer-focus:ring-2 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-500"></div>
+                </label>
+            </div>
+        </div>
+
         <button type="button" id="batch-download-all-btn"
-                class="w-full bg-primary-500 hover:bg-primary-600 disabled:bg-gray-300 disabled:cursor-not-allowed text-white py-3 rounded-xl font-medium transition-colors flex items-center justify-center space-x-2 mb-4">
-            <i class="fas fa-file-archive"></i>
+                class="w-full bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 disabled:from-gray-300 disabled:to-gray-300 disabled:cursor-not-allowed text-white py-3.5 rounded-xl font-bold shadow-lg shadow-blue-500/25 transition-all flex items-center justify-center space-x-2 mb-4">
+            <i class="fas fa-file-archive text-lg"></i>
             <span id="batch-download-all-label">一键下载全部（合并 ZIP）</span>
         </button>
 
@@ -335,7 +499,7 @@
             <h3 class="text-xl font-semibold text-gray-800">处理失败</h3>
             <p id="error-message" class="text-red-600 mt-2"></p>
             <button type="button" id="retry-btn"
-                    class="mt-6 bg-primary-500 hover:bg-primary-600 text-white px-6 py-2.5 rounded-lg font-medium transition-colors inline-flex items-center space-x-2">
+                    class="mt-6 bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-600 hover:to-emerald-700 text-white px-7 py-3 rounded-xl font-bold shadow-lg shadow-emerald-500/25 transition-all inline-flex items-center space-x-2">
                 <i class="fas fa-redo"></i>
                 <span>重新尝试</span>
             </button>
@@ -358,6 +522,112 @@
                 <p class="text-center text-xs text-gray-400 mt-4">
                     <i class="fas fa-hand-pointer mr-1"></i>点击任意图片可查看大图 · 共 <span id="gallery-count">0</span> 张
                 </p>
+            </div>
+        </div>
+    </div>
+    <!-- Crops Gallery Modal -->
+    <div id="crops-gallery-modal" class="fixed inset-0 bg-black bg-opacity-75 z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-6xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div class="flex items-center justify-between p-4 border-b shrink-0">
+                <h3 id="crops-gallery-title" class="text-lg font-semibold">裁剪图预览</h3>
+                <button id="close-crops-gallery-btn" class="text-gray-400 hover:text-gray-600 p-2">
+                    <i class="fas fa-times text-xl"></i>
+                </button>
+            </div>
+            <div id="crops-gallery-content" class="flex-1 min-h-0 overflow-y-auto p-4">
+                <div id="crops-gallery-grid" class="frame-gallery grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                    <!-- Crops will be inserted here -->
+                </div>
+                <p class="text-center text-xs text-gray-400 mt-4">
+                    <i class="fas fa-hand-pointer mr-1"></i>点击任意图片可查看大图 · 共 <span id="crops-gallery-count">0</span> 张
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Reprocess / Online Re-detect Modal -->
+    <div id="reprocess-modal" class="fixed inset-0 bg-black bg-opacity-75 z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between p-4 border-b sticky top-0 bg-white">
+                <h3 class="text-lg font-semibold"><i class="fas fa-sync-alt mr-2 text-emerald-600"></i>重新识别已提取帧并导出裁剪</h3>
+                <button id="close-reprocess-btn" class="text-gray-400 hover:text-gray-600 p-2">
+                    <i class="fas fa-times text-xl"></i>
+                </button>
+            </div>
+            <div class="p-5 space-y-4">
+                <p class="text-xs text-gray-500">
+                    对本次任务已提取的帧重新运行 YOLO 在线识别（默认单视角快速识别，可选多角度增强），可更换模型、类别、模式后导出新的裁剪区域，无需重新处理视频。
+                </p>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="text-xs font-medium text-gray-600">识别模型</label>
+                        <select id="reprocess-model" class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm"></select>
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-gray-600">裁剪模式</label>
+                        <select id="reprocess-mode" class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                            <option value="single">每帧最优目标</option>
+                            <option value="multi">全部目标（一帧多个）</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label class="text-xs font-medium text-gray-600">识别类别（可多选）</label>
+                    <div id="reprocess-classes" class="flex flex-wrap gap-2 mt-1.5"></div>
+                </div>
+                <div class="grid grid-cols-3 gap-3">
+                    <div>
+                        <label class="text-xs font-medium text-gray-600 flex items-center gap-1">外扩边距{{ tip('裁剪外扩边距（margin）', '裁剪时在检测框外额外留出的空白比例；0 = 严格按模型框裁剪，不留多余背景。', '默认 0，想多留一点边缘填 0.05 即可。') }}</label>
+                        <input type="number" id="reprocess-margin" value="0" step="0.01" min="0" max="0.5"
+                               class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-gray-600 flex items-center gap-1">置信度阈值{{ tip('置信度阈值（conf）', '只保留模型得分高于这个值的目标。', '漏检就调低，误检就调高，常用区间 0.3 ~ 0.5。') }}</label>
+                        <input type="number" id="reprocess-conf" value="0.35" step="0.05" min="0.05" max="0.95"
+                               class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-gray-600 flex items-center gap-1">最多处理帧数{{ tip('最多处理帧数', '本次重新识别最多处理该任务里的多少张已提取帧。', '上限 500；帧数越多耗时越长。') }}</label>
+                        <input type="number" id="reprocess-maxframes" value="100" step="10" min="1" max="500"
+                               class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                    </div>
+                </div>
+                <div class="flex flex-wrap gap-4">
+                    <label class="flex items-center text-sm text-gray-600">
+                        <input type="checkbox" id="reprocess-annotate" class="mr-2 accent-emerald-500">生成标注预览图
+                    </label>
+                    <label class="flex items-center text-sm text-gray-600">
+                        <input type="checkbox" id="reprocess-enhance" class="mr-2 accent-emerald-500">多角度增强（更慢但检出更稳）
+                    </label>
+                    <label class="flex items-center text-sm text-gray-600 gap-2">
+                        裁剪图方向
+                        <select id="reprocess-rotate" class="px-2 py-1 border border-gray-300 rounded-lg text-sm">
+                            <option value="auto" selected>自动转正·溶液在下（推荐）</option>
+                            <option value="none">保持原样（不旋转）</option>
+                            <option value="90">固定旋转 90°</option>
+                            <option value="180">固定旋转 180°</option>
+                            <option value="270">固定旋转 270°</option>
+                        </select>
+                    </label>
+                </div>
+                <button type="button" id="reprocess-run-btn"
+                        class="w-full bg-emerald-500 hover:bg-emerald-600 text-white py-2.5 rounded-lg font-medium transition-colors flex items-center justify-center space-x-2">
+                    <i class="fas fa-play"></i><span>开始识别并导出</span>
+                </button>
+                <div id="reprocess-progress" class="hidden p-3 bg-gray-50 rounded-lg">
+                    <div class="flex items-center justify-between text-sm mb-1">
+                        <span class="text-gray-600"><i class="fas fa-spinner fa-spin mr-1 text-emerald-500"></i><span id="reprocess-status">识别中，请稍候...</span></span>
+                    </div>
+                    <p class="text-xs text-gray-400">帧数较多时可能需要几十秒，请勿关闭弹窗</p>
+                </div>
+                <div id="reprocess-result" class="hidden p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-3">
+                    <div id="reprocess-stats" class="text-sm text-emerald-800"></div>
+                    <a id="reprocess-download" href="#"
+                       class="block text-center bg-emerald-600 hover:bg-emerald-700 text-white py-2 rounded-lg text-sm font-medium">
+                        <i class="fas fa-download mr-1"></i>下载裁剪 ZIP
+                    </a>
+                    <div id="reprocess-preview" class="grid grid-cols-3 sm:grid-cols-4 gap-2"></div>
+                </div>
             </div>
         </div>
     </div>

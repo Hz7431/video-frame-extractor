@@ -1,41 +1,305 @@
 {% extends "base.html" %}
+{% from "_macros.html" import tip %}
 
-{% block title %}历史记录 - 视频帧提取器{% endblock %}
+{% block title %}历史记录 - 视频提取与在线识别{% endblock %}
 
 {% block content %}
 <div class="max-w-6xl mx-auto px-4 py-8">
-    <div class="flex items-center justify-between mb-8 slide-up">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-5 slide-up">
         <div>
             <h2 class="text-3xl font-bold text-gray-900">历史记录</h2>
-            <p class="text-gray-600 mt-1">查看和管理之前的提取任务</p>
+            <p class="text-gray-600 mt-1">视频提取任务与在线识别记录都保存在本机，可随时回看、下载或清理</p>
         </div>
-        <button id="refresh-btn" class="flex items-center space-x-2 px-4 py-2 text-gray-600 hover:text-primary-600 hover:bg-gray-100 rounded-lg transition-colors">
-            <i class="fas fa-sync-alt"></i>
-            <span>刷新</span>
-        </button>
+        <div class="flex flex-wrap items-center gap-3">
+            <button id="backup-btn"
+                    class="flex items-center space-x-2 px-3 py-2 text-sm text-gray-600 hover:text-emerald-600 hover:bg-gray-100 rounded-lg transition-colors"
+                    data-tip-title="数据备份"
+                    data-tip="把全部数据（视频、帧、裁剪、识别记录、模型、配置）打包成一个 ZIP 防误删；可下载到任意位置，也可随时恢复。">
+                <i class="fas fa-database"></i><span>数据备份</span>
+            </button>
+            <div class="fe-tabs" id="hist-tabs">
+                <button class="fe-tab active" data-tab="video">
+                    <i class="fas fa-film"></i>视频提取任务
+                </button>
+                <button class="fe-tab" data-tab="detect">
+                    <i class="fas fa-search-location"></i>在线识别记录
+                </button>
+            </div>
+        </div>
     </div>
 
-    <!-- History List -->
-    <div id="history-list" class="space-y-4">
-        <!-- Loading state -->
-        <div class="text-center py-16">
-            <div class="spinner w-10 h-10 mx-auto mb-4"></div>
-            <p class="text-gray-500">加载中...</p>
+    <!-- ============================================================
+         标签页 1：视频提取任务
+         ============================================================ -->
+    <section id="tab-video" class="space-y-6">
+        <div class="fe-hint ok">
+            <i class="fas fa-layer-group"></i>
+            <div>
+                <b>一次任务只占一行。</b>同一批上传的多个视频会合并成一条批次记录，
+                点击这一行（或「查看批次详情」）可以<b>逐个查看每个视频</b>的帧、裁剪图、下载与删除；
+                也可以整批下载、拆分成单个，或用「合并为批次」把以前分开上传的记录归到一起。
+            </div>
         </div>
-    </div>
+        <div class="flex items-center justify-end gap-2 flex-wrap">
+            <button id="export-csv-btn"
+                    class="flex items-center space-x-2 px-3 py-2 text-sm text-gray-600 hover:text-primary-600 hover:bg-gray-100 rounded-lg transition-colors"
+                    data-tip-title="导出任务清单 CSV"
+                    data-tip="把当前筛选出的所有视频任务导出为表格，含状态、帧数、裁剪数、备注等字段。">
+                <i class="fas fa-file-csv"></i><span>导出任务清单 CSV</span>
+            </button>
+            <button id="export-cropstats-btn"
+                    class="flex items-center space-x-2 px-3 py-2 text-sm text-gray-600 hover:text-emerald-600 hover:bg-gray-100 rounded-lg transition-colors"
+                    data-tip-title="导出裁剪统计 CSV"
+                    data-tip="导出每个任务的裁剪统计：处理帧数、检出帧数、检出率、平均置信度、各类别数量。">
+                <i class="fas fa-chart-bar"></i><span>导出裁剪统计 CSV</span>
+            </button>
+            <button id="refresh-btn"
+                    class="flex items-center space-x-2 px-4 py-2 text-gray-600 hover:text-primary-600 hover:bg-gray-100 rounded-lg transition-colors">
+                <i class="fas fa-sync-alt"></i><span>刷新</span>
+            </button>
+        </div>
 
-    <!-- Empty state -->
-    <div id="empty-state" class="hidden text-center py-16 bg-white rounded-2xl border border-gray-200">
-        <div class="w-20 h-20 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-            <i class="fas fa-folder-open text-gray-400 text-4xl"></i>
+        <!-- Stats overview -->
+        <div id="stats-bar" class="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <div class="bg-white rounded-xl border border-gray-200 p-3 text-center">
+                <div id="st-total" class="text-2xl font-bold text-primary-600">-</div>
+                <div class="text-xs text-gray-500">任务总数</div>
+            </div>
+            <div class="bg-white rounded-xl border border-gray-200 p-3 text-center">
+                <div id="st-completed" class="text-2xl font-bold text-green-600">-</div>
+                <div class="text-xs text-gray-500">成功</div>
+            </div>
+            <div class="bg-white rounded-xl border border-gray-200 p-3 text-center">
+                <div id="st-failed" class="text-2xl font-bold text-red-500">-</div>
+                <div class="text-xs text-gray-500">失败</div>
+            </div>
+            <div class="bg-white rounded-xl border border-gray-200 p-3 text-center">
+                <div id="st-frames" class="text-2xl font-bold text-primary-600">-</div>
+                <div class="text-xs text-gray-500">累计帧数</div>
+            </div>
+            <div class="bg-white rounded-xl border border-gray-200 p-3 text-center">
+                <div id="st-size" class="text-2xl font-bold text-primary-600">-</div>
+                <div class="text-xs text-gray-500">累计大小 (MB)</div>
+            </div>
         </div>
-        <h3 class="text-lg font-medium text-gray-700">暂无历史记录</h3>
-        <p class="text-gray-500 mt-1 mb-6">开始提取你的第一个视频吧</p>
-        <a href="{{ url_for('frame_extractor.index') }}"
-           class="inline-flex items-center space-x-2 bg-primary-500 hover:bg-primary-600 text-white px-6 py-2.5 rounded-lg font-medium transition-colors">
-            <i class="fas fa-upload"></i>
-            <span>开始提取</span>
-        </a>
+
+        <!-- Filters -->
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4">
+            <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+                <div class="col-span-2">
+                    <input type="text" id="filter-q" placeholder="搜索视频文件名 / 备注 / 任务ID..."
+                           class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                </div>
+                <select id="filter-status" class="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                    <option value="">全部状态</option>
+                    <option value="completed">成功</option>
+                    <option value="failed">失败</option>
+                    <option value="cancelled">已取消</option>
+                </select>
+                <input type="date" id="filter-date-from" class="px-3 py-2 border border-gray-300 rounded-lg text-sm" title="开始日期">
+                <input type="date" id="filter-date-to" class="px-3 py-2 border border-gray-300 rounded-lg text-sm" title="结束日期">
+            </div>
+            <div class="flex items-center justify-between mt-3">
+                <div class="flex items-center gap-3">
+                    <label class="flex items-center text-sm text-gray-600 cursor-pointer">
+                        <input type="checkbox" id="select-all" class="mr-2 accent-primary-500">全选
+                    </label>
+                    <span id="selected-count" class="text-xs text-gray-400">已选 0 项</span>
+                    <button id="batch-download-btn"
+                            class="text-xs px-3 py-1.5 rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                            data-tip-title="批量下载"
+                            data-tip="把选中的多个视频任务打包成一个 ZIP：可全部平铺在一个文件夹，或每个视频一个文件夹；裁剪图可选按类别分文件夹。"
+                            disabled>批量下载</button>
+                    <button id="batch-merge-btn"
+                            class="text-xs px-3 py-1.5 rounded-lg border border-blue-200 text-blue-600 hover:bg-blue-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                            data-tip-title="合并为一个批次"
+                            data-tip="把选中的多条记录合并成一次任务（一个批次），历史列表里只占一行，点进去仍可逐个查看每个视频。适合把以前分开上传的同一次实验归到一起。"
+                            disabled>合并为批次</button>
+                    <button id="batch-delete-btn"
+                            class="text-xs px-3 py-1.5 rounded-lg border border-red-200 text-red-500 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                            disabled>批量删除</button>
+                </div>
+                <button id="apply-filter-btn"
+                        class="px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white rounded-lg text-sm font-medium">筛选</button>
+            </div>
+        </div>
+
+        <!-- History List -->
+        <div id="history-list" class="space-y-4">
+            <div class="text-center py-16">
+                <div class="spinner w-10 h-10 mx-auto mb-4"></div>
+                <p class="text-gray-500">加载中...</p>
+            </div>
+        </div>
+
+        <!-- Empty state -->
+        <div id="empty-state" class="hidden text-center py-16 bg-white rounded-2xl border border-gray-200">
+            <div class="w-20 h-20 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <i class="fas fa-folder-open text-gray-400 text-4xl"></i>
+            </div>
+            <h3 class="text-lg font-medium text-gray-700">暂无匹配的历史记录</h3>
+            <p class="text-gray-500 mt-1 mb-6">试试调整筛选条件，或开始提取第一个视频</p>
+            <a href="{{ url_for('frame_extractor.index') }}"
+               class="inline-flex items-center space-x-2 bg-primary-500 hover:bg-primary-600 text-white px-6 py-2.5 rounded-lg font-medium transition-colors">
+                <i class="fas fa-upload"></i><span>开始提取</span>
+            </a>
+        </div>
+
+        <!-- Pagination（常驻：调整每页条数后不会连同设置一起消失） -->
+        <div id="pagination" class="fe-pager mt-1">
+            <div class="grp">
+                <label>每页
+                    <select id="page-size">
+                        <option value="5">5 条</option>
+                        <option value="10">10 条</option>
+                        <option value="12" selected>12 条</option>
+                        <option value="20">20 条</option>
+                        <option value="30">30 条</option>
+                        <option value="50">50 条</option>
+                    </select>
+                </label>
+            </div>
+            <span class="spacer"></span>
+            <span id="page-info" class="info"></span>
+            <div class="nav">
+                <button id="page-prev">上一页</button>
+                <button id="page-next">下一页</button>
+            </div>
+            <div class="grp">
+                <label>跳至
+                    <input type="number" id="page-jump" min="1" value="1" style="width:58px">
+                    页
+                </label>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============================================================
+         标签页 2：在线识别记录
+         ============================================================ -->
+    <section id="tab-detect" class="hidden space-y-5">
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-4">
+            <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+                <div class="col-span-2">
+                    <input type="text" id="dh-q" placeholder="搜索图片名 / 模型 / 备注 / 任务ID..."
+                           class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                </div>
+                <select id="dh-status" class="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+                    <option value="">全部状态</option>
+                    <option value="completed">全部成功</option>
+                    <option value="partial">部分成功</option>
+                    <option value="failed">失败</option>
+                    <option value="interrupted">已中断</option>
+                </select>
+                <input type="date" id="dh-from" class="px-3 py-2 border border-gray-300 rounded-lg text-sm" title="开始日期">
+                <input type="date" id="dh-to" class="px-3 py-2 border border-gray-300 rounded-lg text-sm" title="结束日期">
+            </div>
+            <div class="flex flex-wrap items-center justify-between mt-3 gap-2">
+                <div class="flex items-center gap-3">
+                    <label class="flex items-center text-sm text-gray-600 cursor-pointer">
+                        <input type="checkbox" id="dh-select-all" class="mr-2 accent-primary-500">全选
+                    </label>
+                    <span id="dh-selected" class="text-xs text-gray-400">已选 0 项</span>
+                    <button id="dh-batch-download"
+                            class="text-xs px-3 py-1.5 rounded-lg border border-emerald-200 text-emerald-600 hover:bg-emerald-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                            data-tip-title="批量下载"
+                            data-tip="把选中的多条识别记录打包成一个 ZIP：可只下载裁剪图（全部平铺在一个文件夹），或下载每条记录的全部内容（每记录一个文件夹）。"
+                            disabled>批量下载</button>
+                    <button id="dh-batch-delete"
+                            class="text-xs px-3 py-1.5 rounded-lg border border-red-200 text-red-500 hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                            disabled>批量删除</button>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button id="dh-export-csv" class="fe-btn ghost sm"
+                            data-tip-title="导出识别记录 CSV"
+                            data-tip="导出每条识别任务的模型、参数、图片数、检出数、裁剪数与备注，便于留档或写进报告。">
+                        <i class="fas fa-file-csv"></i>导出记录 CSV
+                    </button>
+                    <button id="dh-refresh" class="fe-btn ghost sm">
+                        <i class="fas fa-sync-alt"></i>刷新
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div id="dh-stats" class="grid grid-cols-2 md:grid-cols-5 gap-3"></div>
+
+        <div id="dh-list" class="space-y-3">
+            <div class="text-center py-16">
+                <div class="spinner w-10 h-10 mx-auto mb-4"></div>
+                <p class="text-gray-500">加载中...</p>
+            </div>
+        </div>
+
+        <!-- detect 分页（常驻，设置项不被隐藏） -->
+        <div class="fe-pager" id="dh-pager">
+            <div class="grp">
+                <label>每页
+                    <select id="dh-page-size">
+                        <option value="5">5 条</option>
+                        <option value="10">10 条</option>
+                        <option value="15" selected>15 条</option>
+                        <option value="20">20 条</option>
+                        <option value="30">30 条</option>
+                        <option value="50">50 条</option>
+                    </select>
+                </label>
+            </div>
+            <span class="spacer"></span>
+            <span id="dh-pageinfo" class="info"></span>
+            <div class="nav">
+                <button id="dh-prev">上一页</button>
+                <button id="dh-next">下一页</button>
+            </div>
+            <div class="grp">
+                <label>跳至
+                    <input type="number" id="dh-jump" min="1" value="1" style="width:58px">
+                    页
+                </label>
+            </div>
+        </div>
+
+        <div class="fe-hint">
+            <i class="fas fa-circle-info"></i>
+            <div>
+                在线识别的每一步都会自动落盘保存，<b>关闭浏览器或重启软件都不会丢失</b>。
+                「查看结果」会打开完整的识别结果页（可预览大图、按置信度筛选、重新打包下载）。
+                ZIP 里的临时打包文件超过 7 天会自动清理，随时点「下载 ZIP」可即时重新生成。
+            </div>
+        </div>
+    </section>
+
+    <!-- Batch Detail Modal：一次任务（多个视频）点进去看每个视频的拆分详情 -->
+    <div id="batch-modal" class="fixed inset-0 bg-black/60 z-40 hidden items-center justify-center p-3 sm:p-5">
+        <div class="bg-white rounded-2xl max-w-5xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+            <div class="flex items-center justify-between p-4 border-b shrink-0">
+                <div class="min-w-0">
+                    <h3 class="text-lg font-semibold flex items-center gap-2">
+                        <i class="fas fa-layer-group text-primary-500"></i>
+                        <span id="batch-modal-title" class="truncate">批次详情</span>
+                    </h3>
+                    <p id="batch-modal-subtitle" class="text-sm text-gray-500 truncate"></p>
+                </div>
+                <button id="batch-modal-close" class="text-gray-400 hover:text-gray-600 p-2">
+                    <i class="fas fa-times text-xl"></i>
+                </button>
+            </div>
+            <div class="px-4 py-2 bg-gray-50 border-b text-xs text-gray-500 shrink-0">
+                下面列出这次任务里的<b>每一个视频</b>：可单独查看帧、裁剪图、下载或删除；也可以整批下载或生成浓度梯度对比图。
+            </div>
+            <div id="batch-modal-body" class="flex-1 min-h-0 overflow-y-auto p-4 space-y-3"></div>
+            <div class="p-4 border-t flex flex-wrap gap-2 justify-end shrink-0 bg-gray-50">
+                <button id="batch-modal-gradient" class="fe-btn emerald sm"
+                        data-tip-title="浓度梯度对比图"
+                        data-tip="按浓度从低到高，把这批视频的代表图排成一张对比图。">
+                    <i class="fas fa-chart-simple"></i>浓度梯度对比图
+                </button>
+                <button id="batch-modal-download" class="fe-btn blue sm">
+                    <i class="fas fa-download"></i>下载整批 ZIP
+                </button>
+                <button id="batch-modal-close2" class="fe-btn ghost sm">关闭</button>
+            </div>
+        </div>
     </div>
 
     <!-- Task Detail Modal -->
@@ -57,16 +321,172 @@
                 </div>
             </div>
             <div class="p-4 border-t flex flex-wrap gap-3 justify-end shrink-0">
+                <button id="detail-reprocess-btn"
+                        class="hidden border border-emerald-300 text-emerald-700 hover:bg-emerald-50 px-5 py-2 rounded-lg font-medium transition-colors">
+                    <i class="fas fa-sync-alt mr-1"></i>重新识别并导出
+                </button>
+                <button id="detail-crops-btn"
+                        class="hidden border border-gray-300 text-gray-700 hover:bg-gray-50 px-5 py-2 rounded-lg font-medium transition-colors">
+                    <i class="fas fa-crop-alt mr-1"></i>查看裁剪图
+                </button>
                 <button id="detail-download-btn"
-                        class="bg-primary-500 hover:bg-primary-600 text-white px-5 py-2 rounded-lg font-medium transition-colors flex items-center space-x-2">
-                    <i class="fas fa-download"></i>
-                    <span>下载 ZIP</span>
+                        class="bg-primary-500 hover:bg-primary-600 text-white px-5 py-2 rounded-lg font-medium transition-colors">
+                    <i class="fas fa-download mr-1"></i>下载 ZIP
                 </button>
                 <button id="detail-delete-btn"
-                        class="border border-red-200 text-red-600 hover:bg-red-50 px-5 py-2 rounded-lg font-medium transition-colors flex items-center space-x-2">
-                    <i class="fas fa-trash"></i>
-                    <span>删除</span>
+                        class="border border-red-200 text-red-600 hover:bg-red-50 px-5 py-2 rounded-lg font-medium transition-colors">
+                    <i class="fas fa-trash mr-1"></i>删除
                 </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Crops Gallery Modal (history) -->
+    <div id="crops-gallery-modal" class="fixed inset-0 bg-black bg-opacity-75 z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-6xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div class="flex items-center justify-between p-4 border-b shrink-0">
+                <h3 id="crops-gallery-title" class="text-lg font-semibold">裁剪图预览</h3>
+                <button id="close-crops-gallery-btn" class="text-gray-400 hover:text-gray-600 p-2">
+                    <i class="fas fa-times text-xl"></i>
+                </button>
+            </div>
+            <div id="crops-gallery-content" class="flex-1 min-h-0 overflow-y-auto p-4">
+                <div id="crops-gallery-grid" class="frame-gallery grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3"></div>
+                <p class="text-center text-xs text-gray-400 mt-4">点击任意图片可查看大图 · 共 <span id="crops-gallery-count">0</span> 张</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Reprocess Modal (history) -->
+    <div id="reprocess-modal" class="fixed inset-0 bg-black bg-opacity-75 z-50 hidden flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto">
+            <div class="flex items-center justify-between p-4 border-b sticky top-0 bg-white">
+                <h3 class="text-lg font-semibold"><i class="fas fa-sync-alt mr-2 text-emerald-600"></i>重新识别并导出裁剪</h3>
+                <button id="close-reprocess-btn" class="text-gray-400 hover:text-gray-600 p-2">
+                    <i class="fas fa-times text-xl"></i>
+                </button>
+            </div>
+            <div class="p-5 space-y-4">
+                <p class="text-xs text-gray-500">对已提取的帧重新运行 YOLO 在线识别（可换模型/类别/模式），导出新的裁剪区域，不影响原任务。</p>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="text-xs font-medium text-gray-600 flex items-center gap-1">识别模型{{ tip('识别模型', '用哪个 YOLO 权重重新识别这些已提取的帧。') }}</label>
+                        <select id="reprocess-model" class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm"></select>
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-gray-600 flex items-center gap-1">裁剪模式{{ tip('裁剪模式', '每帧最优目标：一帧里每个类别只保留得分最高的框；全部目标：一帧里的所有目标都保留。') }}</label>
+                        <select id="reprocess-mode" class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                            <option value="single">每帧最优目标</option>
+                            <option value="multi">全部目标（一帧多个）</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label class="text-xs font-medium text-gray-600 flex items-center gap-1">识别类别（可多选）{{ tip('识别类别', '只裁剪指定类别的目标；不选则用模型里的第一个类别。') }}</label>
+                    <div id="reprocess-classes" class="flex flex-wrap gap-2 mt-1.5"></div>
+                </div>
+                <div class="grid grid-cols-3 gap-3">
+                    <div>
+                        <label class="text-xs font-medium text-gray-600 flex items-center gap-1">外扩边距{{ tip('裁剪外扩边距（margin）', '裁剪时在检测框外额外留出的空白比例；0 = 严格按模型框裁剪。', '默认 0，想多留一点边缘填 0.05 即可。') }}</label>
+                        <input type="number" id="reprocess-margin" value="0" step="0.01" min="0" max="0.5"
+                               class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-gray-600 flex items-center gap-1">置信度阈值{{ tip('置信度阈值（conf）', '只保留模型得分高于这个值的目标。', '漏检就调低，误检就调高。') }}</label>
+                        <input type="number" id="reprocess-conf" value="0.35" step="0.05" min="0.05" max="0.95"
+                               class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                    </div>
+                    <div>
+                        <label class="text-xs font-medium text-gray-600 flex items-center gap-1">最多处理帧数{{ tip('最多处理帧数', '本次最多处理该任务里的多少张已提取帧，上限 500。') }}</label>
+                        <input type="number" id="reprocess-maxframes" value="100" step="10" min="1" max="500"
+                               class="mt-1 w-full px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                    </div>
+                </div>
+                <div class="flex flex-wrap gap-4">
+                    <label class="flex items-center text-sm text-gray-600">
+                        <input type="checkbox" id="reprocess-annotate" class="mr-2 accent-emerald-500">生成标注预览图
+                    </label>
+                    <label class="flex items-center text-sm text-gray-600">
+                        <input type="checkbox" id="reprocess-enhance" class="mr-2 accent-emerald-500">多角度增强
+                        {{ tip('多角度增强', '对侧向、倾斜、远距离目标做旋转 × 多尺度增强推理，更稳但约慢 20 倍。') }}
+                    </label>
+                </div>
+                <button type="button" id="reprocess-run-btn"
+                        class="w-full bg-emerald-500 hover:bg-emerald-600 text-white py-2.5 rounded-lg font-medium transition-colors">
+                    <i class="fas fa-play mr-1"></i>开始识别并导出
+                </button>
+                <div id="reprocess-progress" class="hidden p-3 bg-gray-50 rounded-lg">
+                    <span class="text-gray-600 text-sm"><i class="fas fa-spinner fa-spin mr-1 text-emerald-500"></i><span id="reprocess-status">识别中，请稍候...</span></span>
+                </div>
+                <div id="reprocess-result" class="hidden p-4 bg-emerald-50 border border-emerald-200 rounded-xl space-y-3">
+                    <div id="reprocess-stats" class="text-sm text-emerald-800"></div>
+                    <a id="reprocess-download" href="#"
+                       class="block text-center bg-emerald-600 hover:bg-emerald-700 text-white py-2 rounded-lg text-sm font-medium">
+                        <i class="fas fa-download mr-1"></i>下载裁剪 ZIP
+                    </a>
+                    <div id="reprocess-preview" class="grid grid-cols-3 sm:grid-cols-4 gap-2"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 批量下载弹窗（视频任务 / 识别记录共用） -->
+    <div id="dl-batch-modal" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-md w-full overflow-hidden">
+            <div class="flex items-center justify-between px-5 py-3.5 border-b">
+                <h3 class="font-semibold text-gray-800">
+                    <i class="fas fa-file-zipper text-emerald-600 mr-2"></i>批量下载
+                </h3>
+                <button id="dl-batch-close" class="text-gray-400 hover:text-gray-600 p-1">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="p-5 space-y-4 text-sm" id="dl-batch-body">
+                <!-- 选项由 JS 按当前标签页渲染 -->
+            </div>
+            <div class="px-5 py-3.5 border-t flex justify-end gap-2 bg-gray-50">
+                <button id="dl-batch-cancel" class="fe-btn ghost sm">取消</button>
+                <button id="dl-batch-ok" class="fe-btn blue sm"><i class="fas fa-download"></i>开始下载</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 数据备份弹窗 -->
+    <div id="backup-modal" class="fixed inset-0 bg-black/60 z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-lg w-full overflow-hidden">
+            <div class="flex items-center justify-between px-5 py-3.5 border-b">
+                <h3 class="font-semibold text-gray-800">
+                    <i class="fas fa-database text-emerald-600 mr-2"></i>数据备份
+                </h3>
+                <button id="backup-close" class="text-gray-400 hover:text-gray-600 p-1">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="p-5 space-y-4 text-sm">
+                <div class="fe-hint ok">
+                    <i class="fas fa-shield-halved"></i>
+                    <div>
+                        一键打包 <b>全部数据</b>（上传的视频、提取帧、裁剪图、识别记录、模型与配置）。
+                        默认保存在本机 <code>data\backups\</code>；下载 ZIP 时可指定保存位置。
+                        恢复前会自动把当前数据再备份一次，误恢复也能找回。
+                    </div>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                    <button id="backup-create" class="fe-btn emerald">
+                        <i class="fas fa-download"></i>立即创建备份
+                    </button>
+                    <span id="backup-create-state" class="text-xs text-gray-400"></span>
+                </div>
+                <div class="fe-divider"></div>
+                <p class="text-xs font-medium text-gray-600">
+                    <i class="fas fa-clock-rotate-left mr-1"></i>已有备份（点击可下载 / 恢复 / 删除）
+                </p>
+                <div id="backup-list" class="space-y-2 max-h-64 overflow-y-auto">
+                    <p class="text-xs text-gray-400 py-3 text-center">还没有备份，点击上方「立即创建备份」</p>
+                </div>
+            </div>
+            <div class="px-5 py-3.5 border-t flex justify-end bg-gray-50">
+                <button id="backup-close2" class="fe-btn ghost sm">关闭</button>
             </div>
         </div>
     </div>
@@ -75,4 +495,5 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/history.js') }}"></script>
+<script src="{{ url_for('static', filename='js/detect-history.js') }}"></script>
 {% endblock %}

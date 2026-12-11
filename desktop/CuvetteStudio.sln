@@ -1,0 +1,44 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CuvetteStudio.Core", "src\CuvetteStudio.Core\CuvetteStudio.Core.csproj", "{6A2A79D2-1737-4DB2-BC7B-73A29E52D871}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CuvetteStudio.App", "src\CuvetteStudio.App\CuvetteStudio.App.csproj", "{F4CC35AD-DE37-4485-8471-B36C15BBD33A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CuvetteStudio.Tests", "tests\CuvetteStudio.Tests\CuvetteStudio.Tests.csproj", "{A54FD567-A8B6-4320-AAD0-B42A05753075}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+		Cpu|Any CPU = Cpu|Any CPU
+		Gpu|Any CPU = Gpu|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{6A2A79D2-1737-4DB2-BC7B-73A29E52D871}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6A2A79D2-1737-4DB2-BC7B-73A29E52D871}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6A2A79D2-1737-4DB2-BC7B-73A29E52D871}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6A2A79D2-1737-4DB2-BC7B-73A29E52D871}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6A2A79D2-1737-4DB2-BC7B-73A29E52D871}.Cpu|Any CPU.ActiveCfg = Cpu|Any CPU
+		{6A2A79D2-1737-4DB2-BC7B-73A29E52D871}.Cpu|Any CPU.Build.0 = Cpu|Any CPU
+		{6A2A79D2-1737-4DB2-BC7B-73A29E52D871}.Gpu|Any CPU.ActiveCfg = Gpu|Any CPU
+		{6A2A79D2-1737-4DB2-BC7B-73A29E52D871}.Gpu|Any CPU.Build.0 = Gpu|Any CPU
+		{F4CC35AD-DE37-4485-8471-B36C15BBD33A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F4CC35AD-DE37-4485-8471-B36C15BBD33A}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F4CC35AD-DE37-4485-8471-B36C15BBD33A}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F4CC35AD-DE37-4485-8471-B36C15BBD33A}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F4CC35AD-DE37-4485-8471-B36C15BBD33A}.Cpu|Any CPU.ActiveCfg = Cpu|Any CPU
+		{F4CC35AD-DE37-4485-8471-B36C15BBD33A}.Cpu|Any CPU.Build.0 = Cpu|Any CPU
+		{F4CC35AD-DE37-4485-8471-B36C15BBD33A}.Gpu|Any CPU.ActiveCfg = Gpu|Any CPU
+		{F4CC35AD-DE37-4485-8471-B36C15BBD33A}.Gpu|Any CPU.Build.0 = Gpu|Any CPU
+		{A54FD567-A8B6-4320-AAD0-B42A05753075}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A54FD567-A8B6-4320-AAD0-B42A05753075}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{A54FD567-A8B6-4320-AAD0-B42A05753075}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{A54FD567-A8B6-4320-AAD0-B42A05753075}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A54FD567-A8B6-4320-AAD0-B42A05753075}.Cpu|Any CPU.ActiveCfg = Cpu|Any CPU
+		{A54FD567-A8B6-4320-AAD0-B42A05753075}.Cpu|Any CPU.Build.0 = Cpu|Any CPU
+		{A54FD567-A8B6-4320-AAD0-B42A05753075}.Gpu|Any CPU.ActiveCfg = Gpu|Any CPU
+		{A54FD567-A8B6-4320-AAD0-B42A05753075}.Gpu|Any CPU.Build.0 = Gpu|Any CPU
+	EndGlobalSection
+EndGlobal

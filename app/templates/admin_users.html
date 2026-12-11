@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block title %}用户管理 - 视频帧提取器{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 py-8 space-y-6">
+    <div class="flex flex-wrap items-end justify-between gap-3">
+        <div>
+            <h2 class="text-3xl font-bold text-gray-900">用户管理</h2>
+            <p class="text-gray-600 mt-1">创建账号、重置密码、调整弹性配额与停用用户</p>
+        </div>
+        <div class="text-sm text-gray-500">
+            注册邀请码：
+            {% if invite_code %}
+            <span class="font-mono px-2 py-1 bg-gray-100 rounded-lg text-gray-800">{{ invite_code }}</span>
+            {% else %}
+            <span class="text-amber-600">未配置（只能由管理员创建账号）</span>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if capacity %}
+    <section class="bg-white rounded-2xl border border-gray-200 shadow-sm p-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+                <h3 class="text-lg font-semibold text-gray-900">
+                    <i class="fas fa-hard-drive text-primary-500 mr-1.5"></i>服务器存储
+                </h3>
+                <p class="text-sm text-gray-500 mt-1">
+                    可用 {{ filesize(capacity.free) }} / 总计 {{ filesize(capacity.total) }}
+                    · 账号数据 {{ filesize(capacity.account_bytes) }}
+                    · 安全保留 {{ filesize(capacity.reserve) }}
+                </p>
+            </div>
+            <form method="post"
+                  action="{{ url_for('frame_extractor.admin_set_all_quota') }}"
+                  onsubmit="return confirm('将所有账号（包括已单独设置配额的账号）改为不限额？');">
+                <input type="hidden" name="quota_mb" value="0">
+                <button type="submit"
+                        class="px-3 py-2 text-sm border border-emerald-200 text-emerald-700 rounded-lg hover:bg-emerald-50">
+                    <i class="fas fa-infinity mr-1"></i>全部设为不限额
+                </button>
+            </form>
+        </div>
+        {% set used_pct = ((capacity.total - capacity.free) * 100 / capacity.total) if capacity.total else 0 %}
+        <div class="mt-3 w-full h-2 bg-gray-100 rounded-full overflow-hidden">
+            <div class="h-full rounded-full {% if used_pct >= 90 %}bg-red-500{% elif used_pct >= 75 %}bg-amber-500{% else %}bg-primary-500{% endif %}"
+                 style="width: {{ [used_pct, 100]|min }}%"></div>
+        </div>
+        {% if capacity.tight %}
+        <p class="text-sm text-amber-700 mt-3">
+            <i class="fas fa-triangle-exclamation mr-1"></i>磁盘剩余空间接近安全保留线，请提醒用户清理历史记录或扩容。
+        </p>
+        {% endif %}
+        <p class="text-xs text-gray-400 mt-2">
+            默认不限额：账号按需弹性使用，仅当剩余空间触及安全保留线时拒绝上传；也可为个别账号设置上限。
+        </p>
+    </section>
+    {% endif %}
+
+    <section class="bg-white rounded-2xl border border-gray-200 shadow-sm p-5">
+        <h3 class="text-lg font-semibold text-gray-900 mb-1">
+            <i class="fas fa-user-plus text-primary-500 mr-1.5"></i>新建用户
+        </h3>
+        <p class="text-sm text-gray-500 mb-3">默认不限额；如需限制个别账号，可填写配额 MB（0 = 不限额）。</p>
+        <form method="post" action="{{ url_for('frame_extractor.admin_create_user') }}"
+              class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <input name="username" type="text" required minlength="3" maxlength="32"
+                   placeholder="用户名" autocomplete="off"
+                   class="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+            <input name="password" type="password" required minlength="{{ min_password }}"
+                   placeholder="初始密码（至少 {{ min_password }} 位）" autocomplete="new-password"
+                   class="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+            <input name="quota_mb" type="number" min="0" step="256"
+                   value="{{ default_quota }}" placeholder="配额 MB（0 = 不限额）"
+                   class="px-3 py-2 border border-gray-300 rounded-lg text-sm">
+            <button type="submit"
+                    class="px-4 py-2 bg-primary-500 hover:bg-primary-600 text-white rounded-lg text-sm font-medium">
+                创建用户
+            </button>
+        </form>
+    </section>
+
+    <section class="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+            <h3 class="text-lg font-semibold text-gray-900">
+                <i class="fas fa-users text-primary-500 mr-1.5"></i>全部用户
+            </h3>
+            <span class="text-sm text-gray-400">共 {{ users|length }} 个账号</span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+                <thead class="bg-gray-50 text-gray-500">
+                    <tr>
+                        <th class="text-left px-4 py-3 font-medium">用户</th>
+                        <th class="text-left px-4 py-3 font-medium">角色 / 状态</th>
+                        <th class="text-left px-4 py-3 font-medium">用量 / 配额</th>
+                        <th class="text-left px-4 py-3 font-medium">操作</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                    {% for u in users %}
+                    <tr class="align-top">
+                        <td class="px-4 py-4">
+                            <div class="font-medium text-gray-900">{{ u.username }}</div>
+                            <div class="text-xs text-gray-400 mt-0.5">
+                                注册 {{ u.created_at[:10] }}
+                                {% if u.last_login_at %}<br>最近登录 {{ u.last_login_at[:16].replace('T', ' ') }}{% endif %}
+                            </div>
+                        </td>
+                        <td class="px-4 py-4">
+                            <div class="space-y-1">
+                                {% if u.is_admin %}
+                                <span class="inline-block px-2 py-0.5 text-xs rounded-full bg-amber-50 text-amber-700 border border-amber-200">管理员</span>
+                                {% else %}
+                                <span class="inline-block px-2 py-0.5 text-xs rounded-full bg-gray-100 text-gray-600 border border-gray-200">普通用户</span>
+                                {% endif %}
+                                {% if u.is_active %}
+                                <span class="inline-block px-2 py-0.5 text-xs rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">启用</span>
+                                {% else %}
+                                <span class="inline-block px-2 py-0.5 text-xs rounded-full bg-red-50 text-red-600 border border-red-200">停用</span>
+                                {% endif %}
+                            </div>
+                        </td>
+                        <td class="px-4 py-4">
+                            <div class="text-gray-800">
+                                {{ filesize(u.usage_bytes) if u.usage_bytes is not none else '—' }}
+                                {% if u.quota_mb %}
+                                <span class="text-gray-400">/ {{ u.quota_mb }} MB</span>
+                                {% else %}
+                                <span class="inline-block px-1.5 py-0.5 text-xs rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">不限额</span>
+                                {% endif %}
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5 mt-2">
+                                <form method="post"
+                                      action="{{ url_for('frame_extractor.admin_set_quota', uid=u.id) }}"
+                                      class="flex items-center gap-1.5">
+                                    <input name="quota_mb" type="number" min="0" step="256"
+                                           value="{{ u.quota_mb }}" title="0 = 不限额"
+                                           class="w-24 px-2 py-1 border border-gray-300 rounded text-xs">
+                                    <button type="submit"
+                                            class="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50">改配额</button>
+                                </form>
+                                {% if u.quota_mb %}
+                                <form method="post"
+                                      action="{{ url_for('frame_extractor.admin_set_quota', uid=u.id) }}">
+                                    <input type="hidden" name="quota_mb" value="0">
+                                    <button type="submit"
+                                            class="px-2 py-1 text-xs border border-emerald-200 text-emerald-700 rounded hover:bg-emerald-50">不限额</button>
+                                </form>
+                                {% endif %}
+                            </div>
+                        </td>
+                        <td class="px-4 py-4">
+                            <div class="space-y-2">
+                                <form method="post"
+                                      action="{{ url_for('frame_extractor.admin_set_password', uid=u.id) }}"
+                                      class="flex items-center gap-1.5">
+                                    <input name="password" type="password" required
+                                           minlength="{{ min_password }}" placeholder="新密码"
+                                           autocomplete="new-password"
+                                           class="w-28 px-2 py-1 border border-gray-300 rounded text-xs">
+                                    <button type="submit"
+                                            class="px-2 py-1 text-xs border border-gray-200 rounded hover:bg-gray-50">重置密码</button>
+                                </form>
+                                <div class="flex items-center gap-1.5">
+                                    <form method="post"
+                                          action="{{ url_for('frame_extractor.admin_set_active', uid=u.id) }}">
+                                        <input type="hidden" name="active"
+                                               value="{{ 'false' if u.is_active else 'true' }}">
+                                        <button type="submit"
+                                                class="px-2 py-1 text-xs border rounded {% if u.is_active %}border-amber-200 text-amber-700 hover:bg-amber-50{% else %}border-emerald-200 text-emerald-700 hover:bg-emerald-50{% endif %}">
+                                            {{ '停用' if u.is_active else '启用' }}
+                                        </button>
+                                    </form>
+                                    <form method="post"
+                                          action="{{ url_for('frame_extractor.admin_delete_user', uid=u.id) }}"
+                                          onsubmit="return confirm('删除用户 {{ u.username }} 及其全部数据？此操作不可恢复。');">
+                                        <button type="submit"
+                                                class="px-2 py-1 text-xs border border-red-200 text-red-600 rounded hover:bg-red-50">
+                                            删除
+                                        </button>
+                                    </form>
+                                </div>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <p class="text-xs text-gray-400">
+        说明：配额 0 = 不限额（默认，仅受服务器剩余空间约束）；删除用户会同时清理该用户的视频、帧、裁剪图、识别记录与压缩文件；管理员不能浏览其他用户的媒体内容。
+    </p>
+</div>
+{% endblock %}

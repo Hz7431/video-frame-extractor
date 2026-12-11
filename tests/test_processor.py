@@ -140,9 +140,10 @@ def test_corrupt_video_fails_and_cleans(tmp_path, settings):
     task = tm.get_task(tid)
     assert task['status'] == TaskStatus.FAILED
     assert task['error']
+    # outputs are rolled back ...
     assert not os.path.exists(os.path.join(settings.frame_folder, tid))
-    assert not os.path.exists(os.path.join(settings.video_folder, tid))
-    assert not os.path.exists(upload_dir)
+    # ... but the source video survives, so the task can be retried
+    assert tm.source_video_path(tid) is not None
 
 
 def test_cancel_rolls_back(tmp_path, settings):
@@ -167,5 +168,20 @@ def test_cancel_rolls_back(tmp_path, settings):
     task = tm.get_task(tid)
     assert task['status'] == TaskStatus.CANCELLED
     assert not os.path.exists(os.path.join(settings.frame_folder, tid))
-    assert not os.path.exists(upload_dir)
+    # a cancelled task keeps its source video so it can be re-run
+    assert tm.source_video_path(tid) is not None
     validate_task_id(tid)
+
+
+def test_storage_bytes_and_source_cleanup(tmp_path, settings):
+    settings.keep_source_video = False
+    video = make_video(str(tmp_path / 'drop.mp4'), frames=60)
+    tm, vp, tid = start_task(settings, video, 5)
+    vp.wait_task(tid, 60)
+    task = tm.get_task(tid)
+    assert task['status'] == TaskStatus.COMPLETED, task.get('error')
+    assert task['result']['storage_bytes'] > 0
+    assert os.path.getsize(os.path.join(settings.archive_folder,
+                                        task['result']['archive']['filename'])) <= \
+        task['result']['storage_bytes']
+    assert not os.path.exists(os.path.join(settings.video_folder, tid))

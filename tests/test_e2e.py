@@ -61,8 +61,8 @@ def test_cancel_via_api_cleans_everything(tmp_path, settings, app):
     ext.processor.wait_task(tid, 60)
     assert ext.task_manager.get_task(tid)['status'] == 'cancelled'
     assert not os.path.exists(os.path.join(settings.frame_folder, tid))
-    assert not os.path.exists(os.path.join(settings.video_folder, tid))
-    assert not os.path.exists(os.path.join(settings.upload_folder, tid))
+    # the source video is kept so the cancelled task can be re-run
+    assert ext.task_manager.source_video_path(tid) is not None
 
 
 def test_simulated_restart_recovers_and_cleans(tmp_path, settings, app):

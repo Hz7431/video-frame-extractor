@@ -36,8 +36,12 @@ def test_flat_toggle_is_checked_by_default(template):
 
 
 def test_download_button_starts_disabled_style(template):
+    """The main download CTA must look visibly disabled while packaging."""
     seg = re.search(r'<button[^>]*id="batch-download-all-btn"[^>]*>', template).group(0)
-    assert 'disabled:bg-gray-300' in seg
+    # 主按钮已升级为渐变 CTA，禁用态由 disabled:from-/disabled:to- 表达。
+    assert 'disabled:bg-gray-300' in seg or (
+        'disabled:from-gray-300' in seg and 'disabled:to-gray-300' in seg
+    )
 
 
 @pytest.mark.parametrize('fragment', [

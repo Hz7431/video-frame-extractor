@@ -1,5 +1,6 @@
 import numpy as np
 import cv2
+import pytest
 from app.config import Settings
 from app.services.frame_selector import (
     Candidate, SmartFrameSelector, structural_similarity, SMALL_SIDE,
@@ -52,3 +53,35 @@ def test_sharp_frame_scores_higher_than_blurry():
     c_blur = sel.build_candidate(blurry, 1, 1)
     sel.score_candidates([c_sharp, c_blur])
     assert c_sharp.quality > c_blur.quality
+
+
+def test_ssim_uint8_fast_path_matches_the_float_path():
+    """uint8 input takes a faster kernel but must not change the score."""
+    rng = np.random.RandomState(3)
+    a = rng.randint(0, 255, (160, 120), dtype=np.uint8)
+    b = cv2.GaussianBlur(a, (9, 9), 0)
+    fast = structural_similarity(a, b)
+    slow = structural_similarity(a.astype(np.float32), b.astype(np.float32))
+    assert abs(fast - slow) < 1e-4
+    # float input still works, and a shape mismatch is still an error
+    with pytest.raises(ValueError):
+        structural_similarity(a, b[:100])
+
+
+def test_overexposed_frame_is_penalised():
+    """Blown-out highlights (clipped whites) must not win on sharpness alone."""
+    sel = SmartFrameSelector(Settings())
+    good = sharp_dish_frame(9)
+    blown = sharp_dish_frame(9)
+    blown[:] = 255                       # sensor clipping
+    c_good = sel.build_candidate(good, 0, 0)
+    c_blown = sel.build_candidate(blown, 1, 1)
+    assert c_good.clip_hi < c_blown.clip_hi
+    sel.score_candidates([c_good, c_blown])
+    assert c_good.quality > c_blown.quality
+
+
+def test_clip_hi_is_zero_for_a_dark_frame():
+    sel = SmartFrameSelector(Settings())
+    c = sel.build_candidate(np.full((240, 320, 3), 20, np.uint8), 0, 0)
+    assert c.clip_hi == 0.0

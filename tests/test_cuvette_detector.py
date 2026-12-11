@@ -13,12 +13,12 @@ import pytest
 from app.config import Settings
 from app.services.cuvette_detector import (
     CLASS_NAMES, CuvetteDetector, Detection, ModelNotFoundError,
-    best_of_class, expand_box, letterbox, postprocess,
+    best_of_class, expand_box, letterbox, postprocess_generic,
 )
 
 
 def test_class_names_match_trained_model():
-    assert CLASS_NAMES == {0: 'Cuvette', 1: 'Solution'}
+    assert CLASS_NAMES == {0: 'item'}
 
 
 # ---- letterbox -----------------------------------------------------
@@ -44,7 +44,8 @@ def test_letterbox_square_needs_no_padding():
 
 def _raw(anchors):
     """anchors: (cx, cy, w, h, score_Cuvette, score_Solution) rows."""
-    arr = np.zeros((4 + len(CLASS_NAMES), len(anchors)), np.float32)
+    names = ['Cuvette', 'Solution']
+    arr = np.zeros((4 + len(names), len(anchors)), np.float32)
     for i, row in enumerate(anchors):
         arr[:, i] = row
     return arr
@@ -56,8 +57,10 @@ def test_postprocess_maps_box_to_original_coords_and_filters_low_conf():
         (600.0, 600.0, 40.0, 40.0, 0.05, 0.95),   # Solution, conf ok but...
         (300.0, 300.0, 20.0, 20.0, 0.10, 0.10),   # below threshold, dropped
     ])
-    dets = postprocess(raw, scale=0.5, x0=0, y0=0,
-                       conf_thres=0.35, iou_thres=0.5)
+    dets = postprocess_generic(raw, scale=0.5, x0=0, y0=0,
+                               conf_thres=0.35, iou_thres=0.5,
+                               class_names=['Cuvette', 'Solution'],
+                               yolo_version='v8')
     classes = sorted(d.class_name for d in dets)
     assert classes == ['Cuvette', 'Solution']
     cuv = next(d for d in dets if d.class_name == 'Cuvette')
@@ -70,8 +73,10 @@ def test_postprocess_maps_box_to_original_coords_and_filters_low_conf():
 
 def test_postprocess_offsets_are_subtracted():
     raw = _raw([(110.0, 220.0, 50.0, 80.0, 0.90, 0.01)])
-    dets = postprocess(raw, scale=1.0, x0=10, y0=20,
-                       conf_thres=0.35, iou_thres=0.5)
+    dets = postprocess_generic(raw, scale=1.0, x0=10, y0=20,
+                               conf_thres=0.35, iou_thres=0.5,
+                               class_names=['Cuvette', 'Solution'],
+                               yolo_version='v8')
     assert dets[0].box == (pytest.approx(75.0), pytest.approx(160.0),
                            pytest.approx(125.0), pytest.approx(240.0))
 
@@ -81,15 +86,19 @@ def test_postprocess_nms_keeps_higher_conf_duplicate():
         (100.0, 100.0, 60.0, 60.0, 0.90, 0.01),
         (102.0, 101.0, 60.0, 60.0, 0.80, 0.01),   # near-duplicate
     ])
-    dets = postprocess(raw, scale=1.0, x0=0, y0=0,
-                       conf_thres=0.35, iou_thres=0.5)
+    dets = postprocess_generic(raw, scale=1.0, x0=0, y0=0,
+                               conf_thres=0.35, iou_thres=0.5,
+                               class_names=['Cuvette', 'Solution'],
+                               yolo_version='v8')
     assert len(dets) == 1
     assert dets[0].conf == pytest.approx(0.90, abs=1e-3)
 
 
 def test_postprocess_empty_on_all_below_threshold():
     raw = _raw([(100.0, 100.0, 60.0, 60.0, 0.10, 0.20)])
-    assert postprocess(raw, 1.0, 0, 0, 0.35, 0.5) == []
+    assert postprocess_generic(raw, 1.0, 0, 0, 0.35, 0.5,
+                               class_names=['Cuvette', 'Solution'],
+                               yolo_version='v8') == []
 
 
 # ---- crop box helpers ----------------------------------------------
@@ -132,3 +141,58 @@ def test_missing_model_raises_clear_error(tmp_path):
 def test_real_model_on_black_image_returns_no_detections():
     det = CuvetteDetector(Settings().cuvette_model_path, conf_thres=0.35)
     assert det.detect(np.zeros((480, 640, 3), np.uint8)) == []
+
+
+# ---- vectorised postprocess vs reference loop ---------------------
+
+def _naive_decode_v8(arr2, scale, x0, y0, conf_thres, iou_thres, names):
+    """Reference pure-Python decode of a (4+nc) x N v8 tensor."""
+    import cv2
+    boxes, scores, cids, offsets = [], [], [], []
+    for row in arr2.T:
+        cid = int(np.argmax(row[4:]))
+        conf = float(row[4 + cid])
+        if conf < conf_thres:
+            continue
+        cx, cy, w, h = (float(v) for v in row[:4])
+        x1 = (cx - w / 2 - x0) / scale
+        y1 = (cy - h / 2 - y0) / scale
+        x2 = (cx + w / 2 - x0) / scale
+        y2 = (cy + h / 2 - y0) / scale
+        boxes.append([x1, y1, x2 - x1, y2 - y1])
+        scores.append(conf)
+        cids.append(cid)
+        offsets.append((x1, y1, x2, y2))
+    idx = cv2.dnn.NMSBoxes(boxes, scores, conf_thres, iou_thres)
+    out = []
+    if idx is not None and len(idx):
+        for i in np.array(idx).flatten():
+            x1, y1, x2, y2 = offsets[i]
+            out.append((names[cids[i]], scores[i], (x1, y1, x2, y2)))
+    out.sort(key=lambda t: -t[1])
+    return out
+
+
+def test_postprocess_vectorized_matches_reference_loop():
+    import cv2  # noqa: F401  (used by the reference decoder)
+    names = ['Cuvette', 'Solution']
+    rng = np.random.default_rng(20261014)
+    scale, x0, y0, ct, it = 0.7, 12, 8, 0.35, 0.45
+    for trial in range(20):
+        n = int(rng.integers(100, 9000))
+        raw = np.zeros((1, 4 + len(names), n), np.float32)
+        raw[0, :4] = rng.uniform(20, 620, (4, n)).astype(np.float32)
+        raw[0, 4:] = (rng.random((len(names), n)) * 0.95).astype(np.float32)
+        for _ in range(40):  # inject some clearly-positive anchors
+            j = int(rng.integers(n))
+            c = int(rng.integers(len(names)))
+            raw[0, 4 + c, j] = float(rng.uniform(0.5, 0.99))
+        got = postprocess_generic(raw, scale, x0, y0, ct, it,
+                                  class_names=names)
+        exp = _naive_decode_v8(raw[0], scale, x0, y0, ct, it, names)
+        assert len(got) == len(exp), f'trial {trial} count mismatch'
+        for g, e in zip(got, exp):
+            assert g.class_name == e[0]
+            assert g.conf == pytest.approx(e[1], abs=1e-6)
+            for a, b in zip(g.box, e[2]):
+                assert a == pytest.approx(b, abs=1e-3)

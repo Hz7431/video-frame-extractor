@@ -14,6 +14,16 @@ from ..config import Settings
 TASK_ID_RE = re.compile(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 )
+# Batch ids are client-generated opaque tokens (uuid4 hex / uuid string);
+# they only ever end up in JSON records and directory names, never in a
+# path built from user input, but they are still validated.
+BATCH_ID_RE = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
+
+
+def validate_batch_id(batch_id: str) -> str:
+    if not isinstance(batch_id, str) or not BATCH_ID_RE.match(batch_id):
+        raise ValueError(f'Invalid batch id: {batch_id!r}')
+    return batch_id
 # thumb.jpg, legacy frame_0001.jpg, the previous
 # '<stem>_<MMmSSs>_<NNN>.jpg' / '<stem>_<S>s<F>帧_第<NNN>张.jpg' schemes,
 # and the current ASCII-only '<stem>_<S>s<F>f_<NNN>.jpg' scheme.

@@ -110,6 +110,91 @@ def count_total_files(frame_files: Dict[str, Sequence[str]]) -> int:
     return sum(len(v) for v in frame_files.values())
 
 
+_CLASSIFY_TRUE = {'1', 'true', 'yes', 'y', 'on', 'classify', 'classified',
+                  'by-class', 'per-class', 'grouped', 'group', 'folders',
+                  'folder'}
+_CLASSIFY_FALSE = {'0', 'false', 'no', 'n', 'off', 'flat', 'single', 'one',
+                   'all', 'together', 'none'}
+
+
+def normalize_crop_classify(value) -> bool:
+    """Interpret the crop-folder layout option.
+
+    ``True`` (default) puts crops in ``crops/<class>/`` subfolders;
+    ``False`` flattens every crop into a single ``crops/`` folder.
+    Unknown values fall back to classified so a single-class layout is
+    not silently de-grouped.
+    """
+    if value is None:
+        return True
+    if isinstance(value, bool):
+        return value
+    token = str(value).strip().lower()
+    if token in _CLASSIFY_TRUE:
+        return True
+    if token in _CLASSIFY_FALSE:
+        return False
+    return True
+
+
+def plan_crop_arcnames(folder_names: Dict[str, str],
+                       tasks: Sequence[dict],
+                       flat: bool,
+                       crop_classify: bool) -> List[Tuple[str, str, str]]:
+    """Return ``[(task_id, src_subpath, zip_arc), ...]`` for every crop.
+
+    ``src_subpath`` is the crop's location relative to a task's
+    ``crops/`` folder on disk (as stored in ``result['crops']['files']``).
+    ``zip_arc`` is where it lands in the combined ZIP:
+
+    * grouped (``flat=False``): ``<video>/crops/<class>/<file>`` or
+      ``<video>/crops/<file>`` when flattened.
+    * flat (``flat=True``): ``crops/<class>/<file>`` or ``crops/<file>``.
+
+    A legacy flat crop (single-class / single-box mode stores it with no
+    class folder) is given its class folder when ``crop_classify`` is on.
+    All ZIP arcs are de-duplicated so no crop overwrites another.
+    """
+    pairs = []          # type: List[Tuple[str, str, str]]
+    seen = {}           # type: Dict[str, int]
+    for task in tasks:
+        result = task.get('result') or {}
+        crops = result.get('crops')
+        if not crops:
+            continue
+        tid = task['task_id']
+        folder = folder_names.get(tid, f'video_{tid[:8]}')
+        prefix = '' if flat else f'{folder}/'
+        default_cls = (crops.get('class')
+                       or (crops.get('classes') or ['item'])[0])
+        for src_arc in crops.get('files') or []:
+            inner = str(src_arc).replace('\\', '/')
+            parts = [p for p in inner.split('/') if p]
+            if crop_classify:
+                inner = f'{default_cls}/{parts[0]}' if len(parts) == 1 \
+                    else '/'.join(parts)
+            else:
+                inner = parts[-1]
+            arc = f'{prefix}crops/{inner}'
+            count = seen.get(arc, 0)
+            seen[arc] = count + 1
+            if count:
+                stem, ext = os.path.splitext(inner)
+                arc = f'{prefix}crops/{stem}_{count}{ext}'
+            pairs.append((tid, str(src_arc), arc))
+    return pairs
+
+
+def count_total_crops(tasks: Sequence[dict]) -> int:
+    """Total number of crop images across all tasks (for progress %)."""
+    total = 0
+    for task in tasks:
+        crops = (task.get('result') or {}).get('crops')
+        if crops:
+            total += len(crops.get('files') or [])
+    return total
+
+
 class BatchPackager:
     """Background ZIP builder with progress reporting and job dedup."""
 
@@ -129,16 +214,25 @@ class BatchPackager:
         os.makedirs(self.archive_dir, exist_ok=True)
 
     # ---- public API --------------------------------------------------
-    def submit(self, task_ids: Sequence[str], flat: bool = False) -> str:
+    @staticmethod
+    def _owned(job: dict, user_id: Optional[str]) -> bool:
+        return user_id is None or job.get('user_id') == user_id
+
+    def submit(self, task_ids: Sequence[str], flat: bool = False,
+               crop_classify: bool = True,
+               user_id: Optional[str] = None) -> str:
         """Start (or reuse) a packaging job; returns the job id.
 
-        Submitting the same set of ids again while a job is still alive
-        returns that job's id instead of creating a duplicate ZIP.
+        Submitting the same set of ids (and layout) again while a job is
+        still alive returns that job's id instead of creating a duplicate
+        ZIP.  Jobs are scoped to ``user_id`` so two accounts can never
+        observe or download each other's archive.
         """
         ids = [t for t in (task_ids or []) if t]
         if not ids:
             raise BatchPackError('没有选择要打包的任务')
-        key = (tuple(sorted(ids)), bool(flat))
+        crop_classify = bool(crop_classify)
+        key = (user_id, tuple(sorted(ids)), bool(flat), crop_classify)
         with self._lock:
             existing = self._by_key.get(key)
             if existing is not None:
@@ -151,6 +245,7 @@ class BatchPackager:
             self._jobs[job_id] = {
                 'job_id': job_id,
                 'key': key,
+                'user_id': user_id,
                 'status': 'running',
                 'created_at': now,
                 'done': 0,
@@ -161,38 +256,41 @@ class BatchPackager:
                 'zip_path': None,
                 'download_name': None,
                 'flat': bool(flat),
-                'task_count': len(key[0]),
+                'crop_classify': crop_classify,
+                'task_count': len(key[1]),
             }
             self._by_key[key] = job_id
             thread = threading.Thread(target=self._run,
-                                      args=(job_id, ids, bool(flat)),
+                                      args=(job_id, ids, bool(flat),
+                                            crop_classify, user_id),
                                       daemon=True)
             self._threads[job_id] = thread
         thread.start()
         return job_id
 
-    def status(self, job_id: str) -> dict:
+    def status(self, job_id: str, user_id: Optional[str] = None) -> dict:
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is None:
+            if job is None or not self._owned(job, user_id):
                 raise BatchPackError(f'打包任务不存在: {job_id}')
             snap = dict(job)
         snap['percent'] = int(round(snap.get('percent') or 0))
         return snap
 
-    def path(self, job_id: str) -> str:
+    def path(self, job_id: str, user_id: Optional[str] = None) -> str:
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is None:
+            if job is None or not self._owned(job, user_id):
                 raise BatchPackError(f'打包任务不存在: {job_id}')
             if job['status'] != 'done' or not job['zip_path']:
                 raise BatchPackError('打包尚未完成')
             return job['zip_path']
 
-    def download_name(self, job_id: str) -> str:
+    def download_name(self, job_id: str,
+                      user_id: Optional[str] = None) -> str:
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is None:
+            if job is None or not self._owned(job, user_id):
                 raise BatchPackError(f'打包任务不存在: {job_id}')
             return job['download_name'] or 'frames_batch.zip'
 
@@ -234,17 +332,20 @@ class BatchPackager:
         return (time.time() - finished) > (max_age or 300.0)
 
     def _run(self, job_id: str, ids: Sequence[str],
-             flat: bool = False) -> None:
+             flat: bool = False, crop_classify: bool = True,
+             user_id: Optional[str] = None) -> None:
         try:
             tasks = []
             for tid in ids:
                 task = self._lookup_task(tid)
                 if task is None:
                     raise BatchPackError(f'任务不存在: {tid}')
+                if user_id is not None and task.get('user_id') != user_id:
+                    raise BatchPackError(f'任务不存在: {tid}')
                 if task.get('status') != 'completed':
                     raise BatchPackError(f'任务未完成，无法打包: {tid}')
                 tasks.append(task)
-            self._build(job_id, tasks, flat)
+            self._build(job_id, tasks, flat, crop_classify)
         except Exception as exc:  # noqa: BLE001 - reported to the client
             self._update(job_id, status='error', error=str(exc),
                          message=f'打包失败：{exc}',
@@ -272,16 +373,20 @@ class BatchPackager:
                 job['percent'] = 100.0
 
     def _build(self, job_id: str, tasks: Sequence[dict],
-               flat: bool = False) -> None:
-        """Write the combined ZIP, reporting progress per file."""
+               flat: bool = False, crop_classify: bool = True) -> None:
+        """Write the combined ZIP (frames + crops), reporting progress."""
         frame_files = {t['task_id']: t['result']['frames']['files']
                        for t in tasks}
         folder_names = build_folder_names(tasks)
-        pairs = plan_arcnames(folder_names, frame_files, flat)
-        total = count_total_files(frame_files)
+        n_frames = count_total_files(frame_files)
+        crop_pairs = plan_crop_arcnames(folder_names, tasks, flat,
+                                        crop_classify)
+        n_crops = len(crop_pairs)
+        total = n_frames + n_crops
 
         self._update(job_id, total=total, flat=flat,
-                     message=f'开始打包 {total} 张图片...', done=0)
+                     crop_classify=crop_classify,
+                     message=f'开始打包 {n_frames} 张图片...', done=0)
 
         out_path = os.path.join(
             self.archive_dir, f'batch_{uuid.uuid4().hex}.zip')
@@ -289,11 +394,24 @@ class BatchPackager:
             'created_at': datetime.now().isoformat(),
             'task_count': len(tasks),
             'layout': 'flat' if flat else 'grouped',
+            'crop_layout': 'classified' if crop_classify else 'flat',
+            'frames_total': n_frames,
+            'crops_total': n_crops,
             'tasks': [],
         }
         done = 0
         last_report = 0.0
-        with zipfile.ZipFile(out_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+
+        def _report(force=False):
+            nonlocal last_report
+            now = time.time()
+            if force or now - last_report >= 0.2:
+                last_report = now
+                self._update(job_id, done=done,
+                             message=f'正在打包 {done}/{total} 个文件...')
+
+        # JPEGs are already compressed; store them (JSON metadata is deflated).
+        with zipfile.ZipFile(out_path, 'w', zipfile.ZIP_STORED) as zf:
             for task in tasks:
                 tid = task['task_id']
                 folder = folder_names[tid]
@@ -305,11 +423,8 @@ class BatchPackager:
                     if os.path.isfile(src):
                         zf.write(src, arc)
                     done += 1
-                    now = time.time()
-                    if now - last_report >= 0.2 or done == total:
-                        last_report = now
-                        self._update(job_id, done=done,
-                                     message=f'正在打包 {done}/{total} 张图片...')
+                    _report()
+                crops = r.get('crops')
                 meta = {
                     'task_id': tid,
                     'source_video': task['video_filename'],
@@ -321,24 +436,47 @@ class BatchPackager:
                     'frame_timestamps': r['frames']['timestamps'],
                     'frame_source_frames': r.get('source_frames', []),
                 }
-                if flat:
-                    zf.writestr(f'_meta_{folder}.json',
-                                json.dumps(meta, ensure_ascii=False, indent=2))
-                else:
-                    zf.writestr(f'{folder}/metadata.json',
-                                json.dumps(meta, ensure_ascii=False, indent=2))
+                if crops:
+                    cstats = crops.get('stats') or {}
+                    meta['crop'] = {
+                        'class': crops.get('class'),
+                        'classes': crops.get('classes'),
+                        'mode': crops.get('mode'),
+                        'model': crops.get('model'),
+                        'crops_extracted': crops.get('count'),
+                        'detection_rate': cstats.get('detection_rate'),
+                        'class_counts': cstats.get('class_counts'),
+                        'crop_files': crops.get('files'),
+                    }
+                meta_path = f'_meta_{folder}.json' if flat \
+                    else f'{folder}/metadata.json'
+                zf.writestr(meta_path,
+                            json.dumps(meta, ensure_ascii=False, indent=2),
+                            compress_type=zipfile.ZIP_DEFLATED)
                 summary['tasks'].append({
                     'task_id': tid,
                     'source_video': task['video_filename'],
                     'folder': folder,
                     'frames_extracted': r['frames']['count'],
+                    'crops_extracted': crops.get('count') if crops else 0,
                     'warnings': r.get('warnings', []),
                 })
+            # Crops (class-foldered or flattened per crop_classify).
+            for tid, src_arc, zip_arc in crop_pairs:
+                src = os.path.join(self.frame_root, tid, 'crops',
+                                   *src_arc.replace('\\', '/').split('/'))
+                if os.path.isfile(src):
+                    zf.write(src, zip_arc)
+                done += 1
+                _report()
             zf.writestr('batch_summary.json',
-                        json.dumps(summary, ensure_ascii=False, indent=2))
+                        json.dumps(summary, ensure_ascii=False, indent=2),
+                        compress_type=zipfile.ZIP_DEFLATED)
+            _report(force=True)
 
         download_name = f'frames_batch_{datetime.now():%Y%m%d_%H%M%S}.zip'
         self._update(job_id, status='done', done=total, percent=100.0,
                      zip_path=out_path, download_name=download_name,
-                     message=f'打包完成，共 {total} 张图片',
+                     message=f'打包完成，共 {total} 个文件（{n_frames} 帧 / '
+                             f'{n_crops} 裁剪）',
                      finished_at=time.time())

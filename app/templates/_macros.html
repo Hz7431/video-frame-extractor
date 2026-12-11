@@ -1,0 +1,25 @@
+{# =====================================================================
+   共用小组件宏。
+   用法：{% from "_macros.html" import tip, plabel %}
+   ===================================================================== #}
+
+{# 参数名旁的小问号：鼠标悬浮/键盘聚焦显示说明气泡 #}
+{% macro tip(title, body, extra='') -%}
+<span class="fe-tip-host" tabindex="0"
+      data-tip-title="{{ title }}"
+      data-tip="{{ body }}"
+      {%- if extra %} data-tip-extra="{{ extra }}"{% endif %}></span>
+{%- endmacro %}
+
+{# 带提示的表单标签 #}
+{% macro plabel(text, title, body, extra='') -%}
+<label class="text-xs font-medium text-gray-600 flex items-center gap-1">{{ text }}{{ tip(title, body, extra) }}</label>
+{%- endmacro %}
+
+{# 行内小贴士条：body 允许内嵌简单 HTML（调用方传入的都是静态文案） #}
+{% macro hint(body, kind='', icon='fa-circle-info') -%}
+<div class="fe-hint {{ kind }}">
+    <i class="fas {{ icon }}"></i>
+    <div>{{ body|safe }}</div>
+</div>
+{%- endmacro %}

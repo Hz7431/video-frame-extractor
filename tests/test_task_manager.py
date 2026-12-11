@@ -48,7 +48,7 @@ def test_cancel_marks_cancelled(tmp_path):
     assert tm.get_task(tid)['completed_at']
 
 
-def test_recover_interrupted_marks_failed_and_cleans(tmp_path):
+def test_recover_interrupted_marks_failed_and_keeps_source(tmp_path):
     tm = make_manager(tmp_path)
     stuck = tm.create_task('a.mp4', 10)
     tm.update_progress(stuck, 40, 'working', TaskStatus.EXTRACTING, force=True)
@@ -72,8 +72,13 @@ def test_recover_interrupted_marks_failed_and_cleans(tmp_path):
     assert handled >= 1
     assert tm2.get_task(stuck)['status'] == TaskStatus.FAILED
     assert '中断' in tm2.get_task(stuck)['error']
+    assert tm2.get_task(stuck)['interrupted'] is True
+    # partial outputs are dropped ...
     assert not os.path.exists(fdir)
-    assert not os.path.exists(udir)
+    # ... the uploaded video is kept so the task can be retried ...
+    assert os.path.exists(os.path.join(udir, 'source.mp4'))
+    assert tm2.source_video_path(stuck) is not None
+    # ... and uploads without a task record are still garbage
     assert not os.path.exists(orphan)
     assert tm2.get_task(done)['status'] == TaskStatus.COMPLETED
 

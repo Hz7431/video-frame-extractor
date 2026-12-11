@@ -2,9 +2,11 @@ __pycache__/
 *.pyc
 .pytest_cache/
 data/
+.env
 *.tmp
 .venv/
 .venv39/
+.venv_build/
 .idea/
 .superpowers/
 _smoke_data/
@@ -14,3 +16,12 @@ _pt_*
 _pytest*.log
 build/
 dist/
+
+# 实验/临时产物，不进版本库
+.shots/
+_exe_real_crops/
+weights/
+t_jobs.json
+t_media1.bin
+t_media2.bin
+t_run.pid

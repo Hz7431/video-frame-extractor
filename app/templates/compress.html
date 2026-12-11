@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+
+{% block title %}视频压缩 - 批量减小体积{% endblock %}
+
+{% block extra_head %}
+<style>
+    .preset-card {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.75rem;
+        padding: 0.75rem 0.9rem;
+        border: 1px solid #e5e7eb;
+        border-radius: 0.75rem;
+        cursor: pointer;
+        transition: border-color .15s, background-color .15s;
+    }
+    .preset-card:hover { border-color: #93c5fd; }
+    .preset-card.on { border-color: #2563eb; background: #eff6ff; }
+    .preset-card input { margin-top: 0.2rem; accent-color: #2563eb; }
+    .compress-item + .compress-item { border-top: 1px solid #f3f4f6; }
+    .bar-failed { background: #ef4444 !important; }
+    .bar-done { background: #10b981 !important; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="compress-app" class="max-w-6xl mx-auto px-4 py-8"
+     data-enabled="{{ '1' if enabled else '0' }}"
+     data-max-items="{{ max_items }}"
+     data-max-mb="{{ max_mb }}">
+
+    <div class="text-center mb-8 slide-up">
+        <h2 class="text-3xl font-bold text-gray-900 mb-2">批量视频压缩</h2>
+        <p class="text-gray-600">先压缩、再提取帧：大幅减小视频体积，节省存储与上传时间</p>
+    </div>
+
+    {% if not enabled %}
+    <div class="mb-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <p class="font-medium"><i class="fas fa-triangle-exclamation mr-2"></i>服务器未安装 ffmpeg，压缩功能暂不可用</p>
+        <p class="mt-1 text-xs">管理员在服务器执行以下命令后刷新本页：</p>
+        <code class="mt-2 inline-block rounded bg-white/70 px-2 py-1 text-xs">sudo apt update &amp;&amp; sudo apt install -y ffmpeg</code>
+    </div>
+    {% endif %}
+
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- Upload + queue -->
+        <div class="lg:col-span-2">
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 md:p-8 slide-up">
+                <div class="flex items-center justify-between gap-3 mb-4">
+                    <h3 class="text-lg font-semibold text-gray-900">
+                        <i class="fas fa-file-video text-primary-500 mr-2"></i>选择视频
+                    </h3>
+                    <span class="text-xs text-gray-400">{{ video_exts }}</span>
+                </div>
+
+                <div id="compress-drop"
+                     class="upload-zone rounded-xl p-8 text-center min-h-[220px] flex flex-col items-center justify-center {% if not enabled %}opacity-60 pointer-events-none{% endif %}">
+                    <div class="w-16 h-16 bg-primary-100 rounded-full flex items-center justify-center mx-auto mb-3">
+                        <i class="fas fa-cloud-arrow-up text-primary-500 text-3xl"></i>
+                    </div>
+                    <p class="text-base font-medium text-gray-700">拖拽视频到此处，或点击选择</p>
+                    <p class="text-sm text-gray-400 mt-1">支持一次选择多个视频批量压缩</p>
+                    <button type="button" id="compress-select"
+                            class="mt-4 bg-primary-500 hover:bg-primary-600 text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors">
+                        <i class="fas fa-folder-open mr-1"></i>选择视频
+                    </button>
+                    <input type="file" id="compress-input" accept="video/*" multiple class="hidden">
+                </div>
+
+                <div id="compress-files" class="hidden mt-4 divide-y divide-gray-100"></div>
+                <p id="compress-status" class="hidden mt-3 text-xs text-primary-600"></p>
+
+                <div class="mt-4 flex flex-wrap items-center gap-3">
+                    <p class="text-xs text-gray-400 flex-1">
+                        单文件最大 {{ max_mb }}MB · 每批最多 {{ max_items }} 个 ·
+                        压缩结果保留 {{ retention_days }} 天
+                    </p>
+                    <button type="button" id="compress-clear"
+                            class="hidden text-sm text-gray-500 hover:text-red-500">
+                        <i class="fas fa-trash-can mr-1"></i>清空
+                    </button>
+                    <button type="button" id="compress-cancel"
+                            class="hidden border border-gray-300 text-gray-700 hover:bg-gray-50 px-4 py-2 rounded-lg text-sm">
+                        <i class="fas fa-stop mr-1"></i>取消压缩
+                    </button>
+                    <button type="button" id="compress-start" disabled
+                            class="bg-primary-500 hover:bg-primary-600 disabled:bg-gray-300 disabled:cursor-not-allowed text-white px-5 py-2 rounded-lg text-sm font-medium transition-colors">
+                        <i class="fas fa-compress mr-1"></i>开始压缩
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Presets + notes -->
+        <div class="space-y-6">
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 slide-up">
+                <h3 class="text-base font-semibold text-gray-900 mb-3">
+                    <i class="fas fa-sliders text-primary-500 mr-2"></i>压缩强度
+                </h3>
+                <div id="preset-list" class="space-y-2">
+                    {% for p in presets %}
+                    <label class="preset-card {% if p.id == default_preset %}on{% endif %}" data-preset="{{ p.id }}">
+                        <input type="radio" name="preset" value="{{ p.id }}"
+                               {% if p.id == default_preset %}checked{% endif %}>
+                        <span class="min-w-0">
+                            <span class="block text-sm font-medium text-gray-800">{{ p.label }}</span>
+                            <span class="block text-[11px] text-gray-400 mt-0.5">
+                                {% if p.max_side %}长边 ≤ {{ p.max_side }}px · {% endif %}CRF {{ p.crf }}
+                            </span>
+                        </span>
+                    </label>
+                    {% endfor %}
+                </div>
+                <p class="mt-3 text-[11px] text-gray-400 leading-relaxed">
+                    数值越小画质越好、体积越大。用于训练数据建议「均衡」或「高质量」。
+                </p>
+            </div>
+
+            <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 text-sm text-gray-600 slide-up">
+                <h3 class="text-base font-semibold text-gray-900 mb-3">
+                    <i class="fas fa-circle-info text-primary-500 mr-2"></i>使用说明
+                </h3>
+                <ul class="space-y-2 text-[13px] leading-relaxed">
+                    <li><i class="fas fa-check text-emerald-500 mr-1.5"></i>视频仅在本服务器处理，不会上传到第三方。</li>
+                    <li><i class="fas fa-check text-emerald-500 mr-1.5"></i>压缩完成后可单独下载，或一次打包 ZIP。</li>
+                    <li><i class="fas fa-check text-emerald-500 mr-1.5"></i>可直接用压缩结果「去提取帧」，无需重新上传。</li>
+                    <li><i class="fas fa-clock text-amber-500 mr-1.5"></i>结果保留 {{ retention_days }} 天，请及时下载。</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <!-- Job history -->
+    <section class="mt-10">
+        <div class="flex items-center justify-between mb-3">
+            <h3 class="text-lg font-semibold text-gray-900">
+                <i class="fas fa-clock-rotate-left text-primary-500 mr-2"></i>压缩记录
+            </h3>
+            <button type="button" id="compress-refresh"
+                    class="text-sm text-gray-500 hover:text-primary-600">
+                <i class="fas fa-rotate mr-1"></i>刷新
+            </button>
+        </div>
+        <div id="compress-history" class="space-y-4">
+            <p class="text-sm text-gray-400">加载中...</p>
+        </div>
+    </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/compress.js') }}"></script>
+{% endblock %}

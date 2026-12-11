@@ -7,6 +7,37 @@ const BATCH_TASKS_KEY = 'vfe.batchTasks';
 
 document.addEventListener('DOMContentLoaded', () => {
     const $ = (id) => document.getElementById(id);
+
+    // Acceleration banner: GPU via DirectML, or CPU INT8 (probed at startup).
+    (function initAccelBanner() {
+        const banner = $('accel-banner');
+        if (!banner) return;
+        let tries = 0;
+        function render(info) {
+            const isGpu = info.engine === 'gpu';
+            const icon = isGpu ? 'fa-rocket' : 'fa-microchip';
+            const cls = isGpu
+                ? 'bg-green-50 border-green-200 text-green-800'
+                : 'bg-blue-50 border-blue-200 text-blue-800';
+            banner.className = 'mb-6 rounded-xl px-4 py-3 text-sm flex ' +
+                'items-start space-x-3 slide-up border ' + cls;
+            banner.innerHTML =
+                '<i class="fas ' + icon + ' mt-0.5"></i>' +
+                '<div><p class="font-medium">' + info.headline + '</p>' +
+                '<p class="opacity-80 mt-0.5">' + info.detail + '</p></div>';
+        }
+        function poll() {
+            fetch('/api/accel').then(r => r.json()).then(info => {
+                if (info.ready) {
+                    render(info);
+                } else if (tries++ < 10) {
+                    setTimeout(poll, 600);
+                }
+            }).catch(() => {});
+        }
+        poll();
+    })();
+
     const els = {
         uploadZone: $('upload-zone'), videoInput: $('video-input'),
         uploadEmpty: $('upload-empty'), fileSelected: $('file-selected'),
@@ -18,8 +49,29 @@ document.addEventListener('DOMContentLoaded', () => {
         frameCountSlider: $('frame-count-slider'), frameCountInput: $('frame-count-input'),
         frameEstimate: $('frame-estimate'),
         smartSelection: $('smart-selection'), startBtn: $('start-processing-btn'),
-        cropCuvette: $('crop-cuvette'), cropClassRow: $('crop-class-row'),
-        cropClass: $('crop-class'),
+        cropCuvette: $('crop-cuvette'), cropOptions: $('crop-options'),
+        cropModel: $('crop-model'), cropClasses: $('crop-classes'),
+        cropMode: $('crop-mode'), cropMargin: $('crop-margin'),
+        cropConf: $('crop-conf'), cropAnnotate: $('crop-annotate'),
+        cropEnhance: $('crop-enhance'), cropRotate: $('crop-rotate'),
+        cropStatsSection: $('crop-stats-section'), cropStatsModel: $('crop-stats-model'),
+        cropStatsDetail: $('crop-stats-detail'),
+        cropsGalleryBtn: $('crops-gallery-btn'), reprocessBtn: $('reprocess-btn'),
+        cropsGalleryModal: $('crops-gallery-modal'),
+        closeCropsGalleryBtn: $('close-crops-gallery-btn'),
+        cropsGalleryContent: $('crops-gallery-content'),
+        cropsGalleryGrid: $('crops-gallery-grid'), cropsGalleryTitle: $('crops-gallery-title'),
+        cropsGalleryCount: $('crops-gallery-count'),
+        reprocessModal: $('reprocess-modal'), closeReprocessBtn: $('close-reprocess-btn'),
+        reprocessModel: $('reprocess-model'), reprocessMode: $('reprocess-mode'),
+        reprocessClasses: $('reprocess-classes'), reprocessMargin: $('reprocess-margin'),
+        reprocessConf: $('reprocess-conf'), reprocessMaxFrames: $('reprocess-maxframes'),
+        reprocessAnnotate: $('reprocess-annotate'), reprocessEnhance: $('reprocess-enhance'),
+        reprocessRotate: $('reprocess-rotate'),
+        reprocessRunBtn: $('reprocess-run-btn'), reprocessProgress: $('reprocess-progress'),
+        reprocessStatus: $('reprocess-status'), reprocessResult: $('reprocess-result'),
+        reprocessStats: $('reprocess-stats'), reprocessDownload: $('reprocess-download'),
+        reprocessPreview: $('reprocess-preview'),
         cancelBtn: $('cancel-processing-btn'),
         uploadSection: $('upload-section'), processingSection: $('processing-section'),
         resultSection: $('result-section'), errorSection: $('error-section'),
@@ -30,12 +82,16 @@ document.addEventListener('DOMContentLoaded', () => {
         batchResultSummary: $('batch-result-summary'), batchResultList: $('batch-result-list'),
         batchDownloadAllBtn: $('batch-download-all-btn'),
         batchFlat: $('batch-flat'),
+        batchCropClassify: $('batch-crop-classify'),
         batchPackProgress: $('batch-pack-progress'),
         batchPackMessage: $('batch-pack-message'),
         batchPackPercent: $('batch-pack-percent'),
         batchPackBar: $('batch-pack-bar'),
         batchDownloadAllLabel: $('batch-download-all-label'),
         batchNewBtn: $('batch-new-btn'),
+        batchHistoryBtn: $('batch-history-btn'),
+        batchGradientBtn: $('batch-gradient-btn'),
+        batchNameLabel: $('batch-name-label'),
         progressBar: $('progress-bar'), progressPercent: $('progress-percent'),
         progressEta: $('progress-eta'), processingTitle: $('processing-title'),
         processingStatus: $('processing-status'), framesExtracted: $('frames-extracted'),
@@ -61,9 +117,35 @@ document.addEventListener('DOMContentLoaded', () => {
     let xhr = null;
     // batch flow
     let batchItems = [];  // {file,name,taskId,status,progress,message,error,result}
+    let currentBatch = null;  // {id, name, size} — one server-side batch row
     let batchPollTimer = null;
     let batchXhr = null;
     let batchCancelled = false;
+
+    // Server-side batch identity: one user action = one row in the history
+    // list, so the client mints an id and sends it with every upload.
+    function makeBatchId() {
+        let raw = '';
+        try {
+            raw = (window.crypto && crypto.randomUUID)
+                ? crypto.randomUUID().replace(/-/g, '')
+                : '';
+        } catch (_) { raw = ''; }
+        if (!raw) raw = Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+        return 'b' + raw.slice(0, 30);
+    }
+
+    function defaultBatchName(files) {
+        if (!files || !files.length) return '未命名批次';
+        const first = String(files[0].name || 'video').replace(/\.[^.]+$/, '');
+        return files.length > 1 ? `${first} 等 ${files.length} 个视频` : first;
+    }
+
+    function parseConcentration(name) {
+        const stem = String(name || '').replace(/\.[^.]+$/, '');
+        const found = stem.match(/\d+(?:\.\d+)?/g);
+        return found ? parseFloat(found[found.length - 1]) : null;
+    }
 
     const HARD_MAX_FRAMES = 500;   // mirrors Settings.max_frames
     const ALLOWED_EXT = ['mp4', 'avi', 'mov', 'mkv', 'webm', 'flv', 'wmv'];
@@ -91,14 +173,60 @@ document.addEventListener('DOMContentLoaded', () => {
     els.batchFlat.addEventListener('change', syncBatchLabel);
     syncBatchLabel();
 
-    // ---- YOLO cuvette crop toggle ----
-    els.cropCuvette.addEventListener('change', () => {
-        els.cropClassRow.classList.toggle('hidden', !els.cropCuvette.checked);
+    // ---- YOLO crop: model library, class multi-select, options ----
+    let modelsCache = null;
+    async function loadModels() {
+        if (!modelsCache) modelsCache = await apiFetch('/api/models');
+        return modelsCache;
+    }
+    function renderClassChecks(container, model) {
+        container.innerHTML = (model.class_names || []).map((c, i) => `
+            <label class="inline-flex items-center px-2.5 py-1 bg-white border border-gray-200 rounded-full text-sm cursor-pointer hover:border-emerald-400">
+                <input type="checkbox" value="${escapeHtml(c)}" ${i === 0 ? 'checked' : ''}
+                       class="mr-1.5 accent-emerald-500">${escapeHtml(c)}
+            </label>`).join('');
+    }
+    function selectedClasses(container) {
+        return Array.from(container.querySelectorAll('input:checked')).map((c) => c.value);
+    }
+    function modelById(data, id) {
+        return data.models.find((m) => m.id === id) || data.models[0];
+    }
+    async function syncModelPanel(modelSel, classesContainer, keepClasses) {
+        const data = await loadModels();
+        const prev = keepClasses ? modelSel.value : '';
+        modelSel.innerHTML = data.models.map((m) => `
+            <option value="${m.id}" ${m.default ? 'selected' : ''}>
+                ${escapeHtml(m.name)}${m.default ? '（默认）' : ''}${m.is_builtin ? '' : ` · ${m.format} · ${m.n_classes}类`}
+            </option>`).join('');
+        const chosen = prev && data.models.some((m) => m.id === prev) ? prev : (modelSel.value || data.default_id);
+        modelSel.value = chosen;
+        renderClassChecks(classesContainer, modelById(data, chosen));
+    }
+    els.cropModel.addEventListener('change', () => {
+        if (modelsCache) renderClassChecks(els.cropClasses, modelById(modelsCache, els.cropModel.value));
+    });
+    els.cropCuvette.addEventListener('change', async () => {
+        els.cropOptions.classList.toggle('hidden', !els.cropCuvette.checked);
+        if (els.cropCuvette.checked && !els.cropModel.options.length) {
+            try { await syncModelPanel(els.cropModel, els.cropClasses, false); }
+            catch (_) { Toast.error('加载模型列表失败，请刷新重试'); }
+        }
     });
     function cropFormFields(form) {
         const on = els.cropCuvette.checked;
         form.append('crop_cuvette', on ? 'true' : 'false');
-        if (on) form.append('crop_class', els.cropClass.value);
+        if (on) {
+            form.append('model_id', els.cropModel.value || '');
+            const classes = selectedClasses(els.cropClasses);
+            if (classes.length) form.append('crop_classes', classes.join(','));
+            form.append('crop_mode', els.cropMode.value);
+            form.append('crop_margin', els.cropMargin.value);
+            form.append('crop_conf', els.cropConf.value);
+            form.append('annotate', els.cropAnnotate.value);
+            form.append('enhance', els.cropEnhance.value);
+            form.append('crop_rotate', els.cropRotate ? els.cropRotate.value : 'auto');
+        }
     }
     els.frameCountInput.addEventListener('input', () => {
         let v = parseInt(els.frameCountInput.value, 10) || 20;
@@ -366,10 +494,34 @@ document.addEventListener('DOMContentLoaded', () => {
             els.resultSummary.textContent =
                 `已从 ${task.video_filename} 提取 ${r.frames.count} 张图片`;
         }
-        if (r.crops && r.crops.count > 0) {
-            const label = (r.crops.class === 'Solution') ? '溶液' : '比色皿';
-            els.resultSummary.textContent +=
-                `，其中 ${r.crops.count} 张已自动裁剪${label}区域（ZIP 内 crops/ 文件夹）`;
+        els.cropsGalleryBtn.classList.add('hidden');
+        els.reprocessBtn.classList.add('hidden');
+        els.cropStatsSection.classList.add('hidden');
+        if (r.crops) {
+            const labels = (r.crops.classes && r.crops.classes.length)
+                ? r.crops.classes.join('/') : (r.crops.class || '目标');
+            if (r.crops.count > 0) {
+                els.resultSummary.textContent +=
+                    `，其中 ${r.crops.count} 张已自动裁剪${labels}区域（ZIP 内 crops/ 文件夹）`;
+            }
+            const st = r.crops.stats;
+            if (st) {
+                els.cropStatsSection.classList.remove('hidden');
+                els.cropStatsModel.textContent =
+                    `模型：${st.model || ''} · ${st.mode === 'multi' ? '全部目标' : '每帧最优目标'}`;
+                $('cs-rate').textContent = ((st.detection_rate || 0) * 100).toFixed(1) + '%';
+                $('cs-total').textContent = st.total_crops;
+                $('cs-conf').textContent = st.conf ? st.conf.mean.toFixed(3) : '--';
+                $('cs-missed').textContent = st.frames_missed;
+                const pc = st.per_class || {};
+                const parts = Object.entries(pc).map(([k, v]) =>
+                    `${k}：${v.count} 张（检出帧 ${v.frames}/${st.frames_processed || 0}）`);
+                if (st.conf) parts.push(`置信度范围 ${st.conf.min} ~ ${st.conf.max}`);
+                if (st.box_size_px) parts.push(`平均裁剪尺寸 ${st.box_size_px.mean_w}×${st.box_size_px.mean_h}px`);
+                els.cropStatsDetail.textContent = parts.join('；');
+            }
+            els.cropsGalleryBtn.classList.remove('hidden');
+            els.reprocessBtn.classList.remove('hidden');
         }
         $('stat-frames').textContent = r.frames.count;
         $('stat-duration').textContent = formatDuration(r.video_info.duration);
@@ -393,10 +545,17 @@ document.addEventListener('DOMContentLoaded', () => {
     // =================================================================
     function startBatch(frameCount, smart) {
         batchCancelled = false;
-        batchItems = selectedFiles.map((f) => ({
+        currentBatch = {
+            id: makeBatchId(),
+            name: defaultBatchName(selectedFiles),
+            size: selectedFiles.length,
+        };
+        batchItems = selectedFiles.map((f, i) => ({
             file: f, name: f.name, taskId: null,
             status: 'pending', progress: 0, message: '等待上传...',
             error: null, result: null,
+            batchIndex: i + 1,
+            concentration: parseConcentration(f.name),
         }));
         showSection('batchProcessing');
         renderBatchProcessing();
@@ -440,6 +599,12 @@ document.addEventListener('DOMContentLoaded', () => {
             form.append('video', item.file);
             form.append('frame_count', frameCount);
             form.append('smart_selection', smart ? 'true' : 'false');
+            if (currentBatch) {
+                form.append('batch_id', currentBatch.id);
+                form.append('batch_index', String(item.batchIndex || index + 1));
+                form.append('batch_size', String(currentBatch.size));
+                form.append('batch_name', currentBatch.name);
+            }
             cropFormFields(form);
             batchXhr = new XMLHttpRequest();
             batchXhr.open('POST', apiUrl('/api/upload'));
@@ -454,8 +619,12 @@ document.addEventListener('DOMContentLoaded', () => {
             batchXhr.onload = () => {
                 let data = {};
                 try { data = JSON.parse(batchXhr.responseText); } catch (_) { /* */ }
-                if (batchXhr.status === 202) resolve(data.task_id);
-                else reject(new Error(data.error || '上传失败'));
+                if (batchXhr.status === 202) {
+                    if (data.concentration !== undefined) {
+                        item.concentration = data.concentration;
+                    }
+                    resolve(data.task_id);
+                } else reject(new Error(data.error || '上传失败'));
             };
             batchXhr.onerror = () => reject(new Error('网络错误，上传中断'));
             batchXhr.onabort = () => reject(new Error('已取消'));
@@ -596,10 +765,31 @@ document.addEventListener('DOMContentLoaded', () => {
         const cancelled = batchItems.filter((it) => it.status === 'cancelled');
         const totalFrames = completed.reduce(
             (s, it) => s + (it.result ? it.result.frames.count : 0), 0);
+        const concs = batchItems
+            .map((it) => it.concentration)
+            .filter((c) => c !== null && c !== undefined)
+            .sort((a, b) => a - b);
         els.batchResultSummary.textContent =
-            `共 ${batchItems.length} 个视频：成功 ${completed.length}，失败 ${failed.length}，取消 ${cancelled.length}；共提取 ${totalFrames} 张图片`;
+            `共 ${batchItems.length} 个视频：成功 ${completed.length}，失败 ${failed.length}，取消 ${cancelled.length}；共提取 ${totalFrames} 张图片`
+            + (concs.length ? `；识别到浓度 ${concs.join(' / ')}` : '');
+        if (els.batchNameLabel) {
+            els.batchNameLabel.textContent = currentBatch ? currentBatch.name : '';
+        }
         els.batchResultList.innerHTML = batchItems.map((it, i) => resultRow(it, i)).join('');
         els.batchDownloadAllBtn.classList.toggle('hidden', completed.length === 0);
+        // Batch-level follow-ups: the history page keeps this batch as ONE
+        // row, and the detect page can sort it into a concentration gradient.
+        const hasBatch = !!(currentBatch && currentBatch.id && completed.length);
+        if (els.batchHistoryBtn) {
+            els.batchHistoryBtn.classList.toggle('hidden', !hasBatch);
+            els.batchHistoryBtn.href = hasBatch
+                ? `/history?batch=${encodeURIComponent(currentBatch.id)}` : '#';
+        }
+        if (els.batchGradientBtn) {
+            els.batchGradientBtn.classList.toggle('hidden', !hasBatch);
+            els.batchGradientBtn.href = hasBatch
+                ? `/detect?gradient=${encodeURIComponent(currentBatch.id)}` : '#';
+        }
         localStorage.removeItem(BATCH_TASKS_KEY);
         showSection('batchResult');
         window.scrollTo({top: 0});
@@ -607,6 +797,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function resultRow(it, i) {
+        const concChip = (it.concentration !== null && it.concentration !== undefined)
+            ? `<span class="fe-badge violet ml-2" title="从文件名解析出的浓度，可在梯度图中修改">浓度 ${it.concentration}</span>`
+            : `<span class="fe-badge gray ml-2" title="文件名里没有数字，可稍后手动填写">浓度未识别</span>`;
         if (it.status === 'completed') {
             const r = it.result;
             const warn = (r.warnings && r.warnings.length)
@@ -619,6 +812,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <span class="text-sm font-medium text-gray-700 truncate">
                         <i class="fas fa-check-circle text-green-500"></i>
                         <span class="ml-2">${escapeHtml(it.name)}</span>
+                        ${concChip}
                     </span>
                     <span class="text-xs text-gray-400 shrink-0">
                         ${r.frames.count} 张 · ${r.archive.size_mb} MB
@@ -736,9 +930,10 @@ document.addEventListener('DOMContentLoaded', () => {
         els.batchPackPercent.textContent = '0%';
         els.batchPackMessage.textContent = '正在提交打包任务...';
         const flat = els.batchFlat.checked ? '1' : '0';
+        const cropClassify = els.batchCropClassify.checked ? '1' : '0';
         try {
             const r = await apiFetch('/api/batch/pack?task_ids=' + ids.join(',')
-                + '&flat=' + flat, { method: 'GET' });
+                + '&flat=' + flat + '&crop_classify=' + cropClassify, { method: 'GET' });
             packJobId = r.job_id;
             renderPackProgress({ percent: 0, message: '开始打包...' });
             if (packPollTimer) clearInterval(packPollTimer);
@@ -768,17 +963,33 @@ document.addEventListener('DOMContentLoaded', () => {
     function persistBatch() {
         const rows = batchItems
             .filter((it) => it.taskId)
-            .map((it) => ({taskId: it.taskId, name: it.name}));
-        if (rows.length) localStorage.setItem(BATCH_TASKS_KEY, JSON.stringify(rows));
-        else localStorage.removeItem(BATCH_TASKS_KEY);
+            .map((it) => ({taskId: it.taskId, name: it.name,
+                           concentration: it.concentration ?? null}));
+        if (rows.length) {
+            localStorage.setItem(BATCH_TASKS_KEY, JSON.stringify({
+                batchId: currentBatch ? currentBatch.id : null,
+                batchName: currentBatch ? currentBatch.name : '',
+                rows,
+            }));
+        } else localStorage.removeItem(BATCH_TASKS_KEY);
     }
 
-    async function resumeBatch(rows) {
+    async function resumeBatch(stored) {
+        // Backwards compatible: older builds stored a bare array of rows.
+        const rows = Array.isArray(stored) ? stored : (stored.rows || []);
+        currentBatch = {
+            id: (stored && stored.batchId) || makeBatchId(),
+            name: (stored && stored.batchName) || defaultBatchName(
+                rows.map((r) => ({name: r.name}))),
+            size: rows.length,
+        };
         showSection('batchProcessing');
-        batchItems = rows.map((r) => ({
+        batchItems = rows.map((r, i) => ({
             file: null, name: r.name, taskId: r.taskId,
             status: 'pending', progress: 0, message: '恢复中...',
             error: null, result: null,
+            batchIndex: i + 1,
+            concentration: r.concentration ?? parseConcentration(r.name),
         }));
         await Promise.all(batchItems.map(async (it) => {
             try {
@@ -788,6 +999,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 it.message = task.message || '';
                 if (task.status === 'completed') it.result = task.result;
                 if (task.status === 'failed') it.error = task.error || '处理失败';
+                if (task.concentration !== undefined) {
+                    it.concentration = task.concentration;
+                }
             } catch (_) {
                 it.status = 'failed';
                 it.error = '任务不可用（可能已被删除）';
@@ -840,6 +1054,9 @@ document.addEventListener('DOMContentLoaded', () => {
         els.frameEstimate.classList.add('hidden');
         els.multiFileInfo.classList.add('hidden');
         els.singleFileInfo.classList.remove('hidden');
+        els.cropStatsSection.classList.add('hidden');
+        els.cropsGalleryBtn.classList.add('hidden');
+        els.reprocessBtn.classList.add('hidden');
         els.frameCountSlider.value = 20;
         els.frameCountInput.value = 20;
         setStartLabel(false);
@@ -858,47 +1075,184 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.target === els.galleryModal) els.galleryModal.classList.add('hidden');
     });
     async function openGallery(taskId) {
+        els.galleryGrid.className = '';
         els.galleryGrid.innerHTML =
-            '<div class="col-span-full text-center py-8"><div class="spinner w-8 h-8 mx-auto mb-2"></div>加载中...</div>';
+            '<div class="text-center py-8"><div class="spinner w-8 h-8 mx-auto mb-2"></div>加载中...</div>';
         els.galleryModal.classList.remove('hidden');
         els.galleryContent.scrollTop = 0;
         try {
             const data = await apiFetch(`/api/task/${taskId}/frames`);
-            els.galleryGrid.innerHTML = '';
             els.galleryTitle.textContent = `提取的帧预览（共 ${data.count} 张）`;
             els.galleryCount.textContent = data.count;
-            data.files.forEach((name, i) => {
-                const src = apiUrl(`/api/task/${taskId}/frame/${encodeURIComponent(name)}`);
-                const div = document.createElement('div');
-                div.className = 'relative group rounded-lg overflow-hidden bg-neutral-900 aspect-video cursor-zoom-in';
-                div.title = name;
-                div.innerHTML = `
-                    <img src="${src}" class="w-full h-full object-contain" loading="lazy" alt="frame">
+            const files = data.files || [];
+            const ts = data.timestamps || [];
+            const srcOf = (name) => apiUrl(`/api/task/${taskId}/frame/${encodeURIComponent(name)}`);
+            const lbItems = files.map((name, i) => ({
+                src: srcOf(name), title: name,
+                meta: `#${i + 1} · ${formatDuration(ts[i])}`,
+                download: srcOf(name), filename: name,
+            }));
+            // 分页渲染：几百帧也不会在弹窗里堆成一长条
+            mountGallery(els.galleryGrid, files, (name, i) => `
+                <div class="relative group rounded-lg overflow-hidden bg-neutral-900 aspect-video cursor-zoom-in"
+                     data-frame-lb="${i}" title="${escapeHtml(name)}">
+                    <img src="${srcOf(name)}" class="w-full h-full object-contain" loading="lazy" alt="frame">
                     <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2 py-1 flex items-center justify-between">
                         <span class="text-white text-xs">#${i + 1}</span>
-                        <span class="text-white text-xs">${formatDuration(data.timestamps[i])}</span>
+                        <span class="text-white text-xs">${formatDuration(ts[i])}</span>
                     </div>
                     <div class="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-30 flex items-center justify-center">
                         <i class="fas fa-search-plus text-white opacity-0 group-hover:opacity-100 text-xl"></i>
-                    </div>`;
-                div.addEventListener('click', () => window.open(src, '_blank'));
-                els.galleryGrid.appendChild(div);
+                    </div>
+                </div>`, 24, 5);
+            els.galleryGrid.addEventListener('click', (e) => {
+                const cell = e.target.closest('[data-frame-lb]');
+                if (!cell) return;
+                Lightbox.open(lbItems, Number(cell.dataset.frameLb));
             });
         } catch (_) {
+            els.galleryGrid.className = '';
             els.galleryGrid.innerHTML =
-                '<div class="col-span-full text-center py-8 text-red-500">加载失败</div>';
+                '<div class="text-center py-8 text-red-500">加载失败</div>';
         }
     }
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') els.galleryModal.classList.add('hidden');
     });
 
+    // ---- crops gallery + online re-detect / reprocess ----
+    els.cropsGalleryBtn.addEventListener('click', () => {
+        if (currentResult) openCropsGallery(currentResult.task_id);
+    });
+    els.closeCropsGalleryBtn.addEventListener('click',
+        () => els.cropsGalleryModal.classList.add('hidden'));
+    els.cropsGalleryModal.addEventListener('click', (e) => {
+        if (e.target === els.cropsGalleryModal) els.cropsGalleryModal.classList.add('hidden');
+    });
+
+    async function openCropsGallery(taskId) {
+        els.cropsGalleryGrid.innerHTML =
+            '<div class="col-span-full text-center py-8"><div class="spinner w-8 h-8 mx-auto mb-2"></div>加载中...</div>';
+        els.cropsGalleryModal.classList.remove('hidden');
+        els.cropsGalleryContent.scrollTop = 0;
+        try {
+            const data = await apiFetch(`/api/task/${taskId}/crops`);
+            els.cropsGalleryGrid.innerHTML = '';
+            els.cropsGalleryTitle.textContent =
+                `裁剪图预览（共 ${data.count} 张${data.model ? ' · ' + data.model : ''}）`;
+            els.cropsGalleryCount.textContent = data.count;
+            const files = data.files || [];
+            if (!files.length) {
+                els.cropsGalleryGrid.innerHTML =
+                    '<div class="col-span-full text-center py-8 text-gray-500">没有裁剪图（未检出目标区域）</div>';
+                return;
+            }
+            files.forEach((name) => {
+                const src = apiUrl(`/api/task/${taskId}/crop-file/`
+                    + name.split('/').map(encodeURIComponent).join('/'));
+                const div = document.createElement('div');
+                div.className = 'relative group rounded-lg overflow-hidden bg-neutral-900 cursor-zoom-in';
+                div.title = name;
+                div.innerHTML = `
+                    <img src="${src}" class="w-full h-auto object-contain" loading="lazy" alt="crop">
+                    <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent px-2 py-1">
+                        <span class="text-white text-xs">${escapeHtml(name)}</span>
+                    </div>`;
+                div.addEventListener('click', () => window.open(src, '_blank'));
+                els.cropsGalleryGrid.appendChild(div);
+            });
+        } catch (_) {
+            els.cropsGalleryGrid.innerHTML =
+                '<div class="col-span-full text-center py-8 text-red-500">加载失败</div>';
+        }
+    }
+
+    let reprocessTaskId = null;
+    els.reprocessBtn.addEventListener('click', async () => {
+        if (!currentResult) return;
+        reprocessTaskId = currentResult.task_id;
+        els.reprocessResult.classList.add('hidden');
+        els.reprocessProgress.classList.add('hidden');
+        els.reprocessPreview.innerHTML = '';
+        els.reprocessModal.classList.remove('hidden');
+        try {
+            await syncModelPanel(els.reprocessModel, els.reprocessClasses, true);
+        } catch (_) { Toast.error('加载模型列表失败'); }
+    });
+    els.closeReprocessBtn.addEventListener('click',
+        () => els.reprocessModal.classList.add('hidden'));
+    els.reprocessModal.addEventListener('click', (e) => {
+        if (e.target === els.reprocessModal) els.reprocessModal.classList.add('hidden');
+    });
+    els.reprocessModel.addEventListener('change', () => {
+        if (modelsCache) renderClassChecks(els.reprocessClasses,
+            modelById(modelsCache, els.reprocessModel.value));
+    });
+    els.reprocessRunBtn.addEventListener('click', async () => {
+        if (!reprocessTaskId) return;
+        els.reprocessRunBtn.disabled = true;
+        els.reprocessProgress.classList.remove('hidden');
+        els.reprocessResult.classList.add('hidden');
+        els.reprocessStatus.textContent = '正在识别并裁剪...';
+        try {
+            const body = {
+                model_id: els.reprocessModel.value || '',
+                classes: selectedClasses(els.reprocessClasses).join(','),
+                mode: els.reprocessMode.value,
+                margin: toNumber(els.reprocessMargin.value, 0),
+                conf: parseFloat(els.reprocessConf.value) || 0.35,
+                annotate: els.reprocessAnnotate.checked,
+                enhance: els.reprocessEnhance.checked,
+                rotate: els.reprocessRotate ? els.reprocessRotate.value : 'auto',
+                max_frames: parseInt(els.reprocessMaxFrames.value, 10) || 100,
+            };
+            const r = await apiFetch(
+                `/api/task/${reprocessTaskId}/reprocess-crop`,
+                { method: 'POST', body: JSON.stringify(body) });
+            renderReprocessResult(r);
+        } catch (err) {
+            els.reprocessStatus.textContent = '识别失败：' + (err.message || err);
+            els.reprocessProgress.classList.remove('hidden');
+        } finally {
+            els.reprocessRunBtn.disabled = false;
+        }
+    });
+
+    function renderReprocessResult(r) {
+        const st = r.stats || {};
+        const pc = st.per_class || {};
+        els.reprocessProgress.classList.add('hidden');
+        els.reprocessResult.classList.remove('hidden');
+        els.reprocessStats.innerHTML = `
+            <div class="flex items-center justify-between flex-wrap gap-2">
+                <span>处理帧 <b>${st.frames_processed}</b> · 检出率 <b>${((st.detection_rate || 0) * 100).toFixed(1)}%</b></span>
+                <span>裁剪 <b>${st.total_crops}</b> 张 · 平均置信度 <b>${st.conf ? st.conf.mean.toFixed(3) : '--'}</b></span>
+            </div>
+            <div class="text-xs mt-1">各类别：${Object.entries(pc).map(([k, v]) => `${k} ${v.count} 张`).join('；') || '--'}</div>`;
+        els.reprocessDownload.href = apiUrl(r.download_url);
+        els.reprocessPreview.innerHTML = '';
+        (r.crop_files || []).slice(0, 8).forEach((name) => {
+            const src = apiUrl(`${r.media_prefix}/crops/`
+                + name.split('/').map(encodeURIComponent).join('/'));
+            const img = document.createElement('img');
+            img.src = src;
+            img.className = 'w-full h-auto rounded-lg border border-emerald-200 cursor-pointer';
+            img.title = name;
+            img.loading = 'lazy';
+            img.addEventListener('click', () => window.open(src, '_blank'));
+            els.reprocessPreview.appendChild(img);
+        });
+        Toast.success(`识别完成，导出 ${st.total_crops || 0} 张裁剪图`);
+    }
+
     // ---- resume after page refresh (batch takes precedence) ----
     let batchStored = null;
     try {
         batchStored = JSON.parse(localStorage.getItem(BATCH_TASKS_KEY) || 'null');
     } catch (_) { batchStored = null; }
-    if (batchStored && batchStored.length) {
+    if (batchStored && (Array.isArray(batchStored)
+            ? batchStored.length
+            : (batchStored.rows || []).length)) {
         resumeBatch(batchStored);
     } else if (currentTaskId) {
         apiFetch(`/api/task/${currentTaskId}`).then((task) => {

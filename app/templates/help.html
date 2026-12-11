@@ -1,0 +1,657 @@
+{% extends "base.html" %}
+{% from "_macros.html" import tip, hint %}
+
+{% block title %}使用指南 - 功能介绍 · 参数详解 · 快速入门{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-8">
+
+    <!-- ======================= Hero ======================= -->
+    <div class="fe-help-hero p-7 md:p-9 mb-7 slide-up">
+        <div class="flex flex-wrap items-start justify-between gap-5">
+            <div class="max-w-3xl">
+                <p class="text-xs font-semibold text-primary-600 tracking-wider mb-2">使用指南</p>
+                <h1 class="text-3xl md:text-4xl font-bold text-gray-900 mb-3">
+                    视频帧提取器 · 完整使用说明
+                </h1>
+                <p class="text-gray-600 leading-relaxed">
+                    本工具面向实验室拍照 / 录像场景（比色皿、培养皿、比色卡等），
+                    把「拍视频 → 挑出清晰可用的照片 → 框出目标并裁剪 → 打包成训练数据」
+                    这条流程做成了一键操作。以下内容分四块：<b>能做什么</b>、<b>怎么开始</b>、
+                    <b>每个参数什么意思</b>、<b>遇到问题怎么办</b>。
+                </p>
+            </div>
+            <div class="grid grid-cols-2 gap-3 shrink-0">
+                <div class="fe-stat bg-white/70">
+                    <div class="v blue">{{ limits.concurrency }}</div>
+                    <div class="k">并行任务上限</div>
+                </div>
+                <div class="fe-stat bg-white/70">
+                    <div class="v green">{{ limits.max_images }}</div>
+                    <div class="k">单次识别图片上限</div>
+                </div>
+                <div class="fe-stat bg-white/70">
+                    <div class="v amber">{{ limits.max_video_mb }}</div>
+                    <div class="k">单个视频上限 (MB)</div>
+                </div>
+                <div class="fe-stat bg-white/70">
+                    <div class="v">{{ limits.max_frames }}</div>
+                    <div class="k">单任务最多提帧</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-[230px_1fr] gap-6 items-start">
+
+        <!-- ======================= 目录 ======================= -->
+        <nav class="fe-toc">
+            <p class="text-xs font-semibold text-gray-400 px-2 mb-2 tracking-wide">必读</p>
+            <a href="#start" class="fe-toc-key"><i class="fas fa-bolt mr-1"></i>一、先看这里（3 步跑通）</a>
+            <a href="#overview">二、功能总览</a>
+            <a href="#batch">三、批次：一次任务多个视频</a>
+            <a href="#gradient">四、浓度梯度对比图</a>
+            <p class="text-xs font-semibold text-gray-400 px-2 mt-4 mb-2 tracking-wide">参数与细节</p>
+            <a href="#quickstart">五、三步快速入门（在线识别）</a>
+            <a href="#params">六、参数详解</a>
+            <a href="#workflow">七、典型使用场景</a>
+            <a href="#files">八、输出文件与目录</a>
+            <p class="text-xs font-semibold text-gray-400 px-2 mt-4 mb-2 tracking-wide">进阶与排错</p>
+            <a href="#algorithm">九、算法细节（进阶）</a>
+            <a href="#faq">十、常见问题</a>
+            <a href="#env">十一、运行环境与性能</a>
+            <a href="#ui">十二、界面、分页与快捷键</a>
+            <a href="#accounts">十三、账号、配额与视频压缩</a>
+        </nav>
+
+        <div class="space-y-6 min-w-0 fe-doc">
+
+
+            <!-- ======================= 一、先看这里 ======================= -->
+            <section id="start" class="fe-key-card">
+                <span class="fe-key-ribbon">重点</span>
+                <h3><i class="fas fa-bolt text-primary-500"></i>一、先看这里：两条路线，3 步跑通</h3>
+                <p>先判断手上是<b>视频</b>还是<b>照片</b>，照着对应路线做即可；后面章节都是细节，需要时再查。</p>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                    <div class="border-2 border-emerald-200 bg-emerald-50/40 rounded-xl p-4">
+                        <h4 class="!mt-0"><i class="fas fa-film text-emerald-600 mr-1"></i>路线 A：我拍的是视频</h4>
+                        <ol>
+                            <li>打开「提取帧」，一次把<b>多个视频</b>拖进去（同一次实验就一起传）</li>
+                            <li>填「提取帧数」；要裁剪就打开<b>自动裁剪目标</b>（比色皿自动竖直、溶液在下）</li>
+                            <li>点开始 → 结束后<b>一键下载合并 ZIP</b>；历史记录里这批视频只占<b>一行</b>，点进去可逐个查看</li>
+                        </ol>
+                    </div>
+                    <div class="border-2 border-blue-200 bg-blue-50/40 rounded-xl p-4">
+                        <h4 class="!mt-0"><i class="fas fa-images text-blue-600 mr-1"></i>路线 B：我拍的是照片</h4>
+                        <ol>
+                            <li>打开「在线识别」，把照片全部拖进虚线框（或 <kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴）</li>
+                            <li>参数<b>保持默认</b>即可，直接点「开始识别」</li>
+                            <li>结果页检查标注图 → 点「打包下载全部裁剪图」</li>
+                        </ol>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">
+                    <div class="fe-key-point">
+                        <b>朝向有保证</b>
+                        <p>落盘的帧和裁剪图永远是<b>比色皿竖直、溶液在底部</b>；横躺只出现在中间推理环节，不会进入结果。</p>
+                    </div>
+                    <div class="fe-key-point">
+                        <b>一次任务 = 一行记录</b>
+                        <p>同一批上传的多个视频在历史记录里合并成<b>一条</b>，点进去能逐个看帧、裁剪图、下载或删除。</p>
+                    </div>
+                    <div class="fe-key-point">
+                        <b>浓度梯度对比</b>
+                        <p>文件名里带浓度（如 <code>7.5.mp4</code>）时，可一键把整批视频按浓度排成一张对比图。</p>
+                    </div>
+                </div>
+            </section>
+            <!-- ======================= 二、功能总览 ======================= -->
+            <section id="overview" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-shapes text-primary-500"></i>二、功能总览</h3>
+                <p>整个工具由四个模块组成，左侧导航栏随时可以切换。</p>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                    <div class="border border-gray-200 rounded-xl p-4">
+                        <h4 class="!mt-0"><i class="fas fa-upload text-primary-500 mr-1"></i>1. 提取帧（首页）</h4>
+                        <ul>
+                            <li>一次可上传多个视频，自动排队处理</li>
+                            <li><b>智能选帧</b>：自动丢弃模糊、晃动、手入镜的过渡画面，只留下清晰稳定的目标帧</li>
+                            <li>自适应三种拍法：逐个停留 / 固定机位取放 / 缓慢横移扫拍</li>
+                            <li>可选 <b>YOLO 自动裁剪</b>：边抽帧边把目标区域抠出来</li>
+                            <li>结果打包为 ZIP，含元数据与裁剪统计</li>
+                        </ul>
+                    </div>
+                    <div class="border border-gray-200 rounded-xl p-4">
+                        <h4 class="!mt-0"><i class="fas fa-search-location text-emerald-500 mr-1"></i>2. 在线识别</h4>
+                        <ul>
+                            <li><b>多张图片一次上传</b>，逐张推理、实时显示进度</li>
+                            <li>每张图都会生成：<b>标注预览图</b>（框画在原图上）+ <b>裁剪图</b></li>
+                            <li>点任意图片可<b>放大 / 旋转 / 左右切换</b></li>
+                            <li>按类别统计、按置信度筛选排序</li>
+                            <li><b>只重跑未检出 / 失败</b>的图片：批量调参时不必整批重算</li>
+                            <li><b>参数预设</b>：把常用参数组合存成一键切换的预设（存在本机浏览器）</li>
+                            <li>支持<b>一键打包下载</b>（可选文件夹结构、YOLO 标签）</li>
+                            <li>结果自动保存为<b>历史记录</b>，可回看、重新下载、写备注</li>
+                        </ul>
+                    </div>
+                    <div class="border border-gray-200 rounded-xl p-4">
+                        <h4 class="!mt-0"><i class="fas fa-brain text-violet-500 mr-1"></i>3. 模型库</h4>
+                        <ul>
+                            <li>上传自己训练的 YOLO 权重即可换模型，<b>不用重新安装软件</b></li>
+                            <li><code>.onnx</code> 直接可用；<code>.pt</code> 上传后自动转换为 ONNX</li>
+                            <li>自动识别类别名、输出格式与输入尺寸</li>
+                            <li>可设为默认模型、可删除</li>
+                        </ul>
+                    </div>
+                    <div class="border border-gray-200 rounded-xl p-4">
+                        <h4 class="!mt-0"><i class="fas fa-history text-amber-500 mr-1"></i>4. 历史记录</h4>
+                        <ul>
+                            <li>视频任务与在线识别记录<b>都持久保存在本地</b>，关闭软件也不会丢</li>
+                            <li>按关键词 / 状态 / 日期筛选，分页浏览</li>
+                            <li>重新下载 ZIP、查看图片、添加备注、批量删除</li>
+                            <li>支持导出 CSV 清单，便于写进实验记录或论文附录</li>
+                        </ul>
+                    </div>
+                </div>
+
+                <div class="mt-4">
+                    {{ hint('<b>一句总结：</b>只拍了几张照片 → 用「在线识别」；拍了一整段视频 → 用「提取帧」。两者都支持 YOLO 自动裁剪，输出可直接当作训练数据。', 'ok', 'fa-lightbulb') }}
+                </div>
+            </section>
+
+            <!-- ======================= 二、快速入门 ======================= -->
+            
+            <!-- ======================= 三、批次 ======================= -->
+            <section id="batch" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-layer-group text-primary-500"></i>三、批次：一次任务多个视频</h3>
+                <p>一次上传的多个视频属于<b>同一个批次</b>，所有页面都按批次组织：</p>
+                <ul>
+                    <li><b>历史记录只占一行</b>：行内显示这一批的视频数、成功/失败数、累计帧数、大小与识别到的浓度；点击这一行（或「查看批次详情」）即可<b>逐个查看每个视频</b>的帧、裁剪图、下载与删除。</li>
+                    <li><b>提取帧结果页</b>：批量结束后可直接跳到「历史记录中查看本批次」或「生成浓度梯度对比图」。</li>
+                    <li><b>合并 / 拆分</b>：以前分开上传的同一次实验，勾选多条记录点「合并为批次」即可归成一行；批次行上的「拆分为单个」可还原。</li>
+                    <li><b>整批下载</b>：批次行或批次详情里点「下载整批」，得到一个 ZIP（可按视频分文件夹或全部平铺）。</li>
+                    <li><b>导出</b>：任务清单 CSV 里带 <code>batch_id / batch_index / batch_name / concentration</code>，便于按批次归档。</li>
+                </ul>
+                {{ hint('单个视频上传的任务不受影响：它就是一个「只有一个视频的批次」，显示方式与以前一致。', '', 'fa-circle-info') }}
+            </section>
+
+            <!-- ======================= 四、浓度梯度 ======================= -->
+            <section id="gradient" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-chart-simple text-emerald-500"></i>四、浓度梯度对比图</h3>
+                <p>把同一批视频（不同浓度）各取一张代表图，<b>按浓度从低到高</b>排成一张对比图，直观比较不同浓度下的拍摄效果。</p>
+
+                <h4>怎么用</h4>
+                <ol>
+                    <li>入口有三个：提取帧批量结果页、历史记录的批次行、在线识别页右上角「<b>视频批次浓度梯度</b>」。</li>
+                    <li>选批次 → 勾选参与的视频（默认全选有浓度且有图的）→ 确认/修改每个视频的浓度。</li>
+                    <li>右侧设置单位、标注位置、字号、间距、背景与清晰度——<b>每改一项，上方预览图立即重绘</b>，满意后再点「生成浓度梯度图」。</li>
+                    <li>结果可直接下载 PNG；生成记录会保存下来，可随时回看或删除。</li>
+                </ol>
+
+                <h4>比色皿怎样做到同宽、底部同高</h4>
+                <ul>
+<li>勾选「<b>整支比色皿等宽、等高对齐</b>」（默认开）后，系统会在每张图里<b>找到整支比色皿的玻璃皿体</b>（液柱 + 皿壁 + 皿口 + 皿底），把皿体缩放到<b>同一宽度、同一高度</b>，并把<b>底边放到同一条基线</b>上。这样对齐的是比色皿本身，而不是照片——各视频裁剪框留白多少、装液量多少都不影响结果。</li>
+<li>如果某个视频的裁剪图把皿口切掉了，程序会自动改用<b>同一视频里皿体完整</b>的那张裁剪图，预览区会提示「N 个已改用完整比色皿的裁剪图」。</li>
+<li>比公共高度更高的比色皿会裁掉顶部一点点以保持等高（预览区显示「N 个略高已裁齐」）；源图确实缺皿口、无法等高的会补背景并提示数量。</li>
+<li>「溶液颜色」默认按<b>黄 / 橙</b>定位样品；做亚甲蓝等<b>蓝、绿</b>样品时请切换到「蓝 / 绿 / 其他饱和色」，分割规则会改为按饱和度识别，并自动剪掉比色皿底部的蓝色辉光。</li>
+<li>某张图完全找不到比色皿（无色样品、打光异常）时会按整张图兜底对齐，预览区会提示「N 个未识别到比色皿，按整图对齐」。</li>
+                    <li>如果某张代表图<b>只框到了液面</b>（明显比其它比色皿矮），系统会自动补救：先在这个视频<b>已有的裁剪图</b>里换一张框到整支比色皿的（不重新推理，最快）；实在没有才回到原帧重新检测并裁剪。预览区会提示「N 个已重新裁剪」。</li>
+                    <li>取消勾选则保留每张图自己的原始比例（老行为）。算法细节见本页「算法细节」第 12 节。</li>
+                </ul>
+
+                <h4>浓度从哪里来</h4>
+                <ul>
+                    <li>默认取<b>文件名里的最后一个数字</b>：<code>7.5.mp4</code> → 7.5，<code>06b74004_8.mp4</code> → 8。</li>
+                    <li>文件名没有数字时显示「浓度未识别」，在卡片里手填即可，<b>手填的值会保存到这条记录</b>，下次自动带出。</li>
+                    <li>数值也可以随时改，改完立即生效。</li>
+                </ul>
+
+                <h4>代表图怎么选</h4>
+                <table class="fe-param-table">
+                    <thead><tr><th>来源</th><th>说明</th></tr></thead>
+                    <tbody>
+                        <tr><td class="pname">自动（推荐）</td><td>优先用该任务已保存的 YOLO 裁剪图；没有裁剪图时现场重新识别并裁剪；再不行就用整帧。</td></tr>
+                        <tr><td class="pname">仅用已裁剪图</td><td>只使用任务里已经裁好的图，速度最快。</td></tr>
+                        <tr><td class="pname">重新识别并裁剪</td><td>对选中的帧再跑一次 YOLO，取置信度最高的框裁剪并自动转正（比色皿竖直）。</td></tr>
+                        <tr><td class="pname">整帧原图</td><td>直接用整帧画面，适合想看拍摄环境的对比。</td></tr>
+                    </tbody>
+                </table>
+                <p class="text-xs text-gray-500 mt-2">「取哪一张」可选择中间一张（默认，最稳）、第一张或最后一张。</p>
+
+                {{ hint('识别记录里还有另一种梯度图：在某次识别结果中<b>手工勾选裁剪图</b>再生成，适合同一批照片里挑代表。两者互不影响。', '', 'fa-circle-info') }}
+            </section>
+
+            <!-- ======================= 五、三步快速入门 ======================= -->
+            <section id="quickstart" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-rocket text-emerald-500"></i>五、三步快速入门</h3>
+
+                <div class="fe-steps mt-4">
+                    <div class="fe-step">
+                        <h4>选择图片</h4>
+                        <p>打开「在线识别」，把要识别的照片<b>直接拖进虚线框</b>，或点击选择多张；
+                            手机截图可以直接按 <kbd>Ctrl</kbd> + <kbd>V</kbd> 粘贴。
+                            清单里会逐张列出文件名与大小，可以单独移除。</p>
+                        <p class="text-xs text-gray-400">支持的格式：{{ defaults.image_exts|join(' / ')|upper }}；
+                            单张不超过 {{ limits.max_image_mb }} MB，一次最多 {{ limits.max_images }} 张。</p>
+                    </div>
+                    <div class="fe-step">
+                        <h4>点「开始识别」</h4>
+                        <p>参数首次使用<b>保持默认即可</b>（置信度 {{ defaults.conf }}、IoU {{ defaults.iou }}、外扩边距 {{ defaults.margin }}）。
+                            点下按钮后，进度条会逐张推进，<b>每识别完一张就立即存进历史记录</b>——
+                            即使中途关闭页面或断电，已完成的图片也不会丢。</p>
+                    </div>
+                    <div class="fe-step">
+                        <h4>看结果、下载</h4>
+                        <p>结果区会给出统计卡（图片数 / 检出数 / 裁剪数 / 平均置信度）、类别分布条形图，
+                            以及每张图片的卡片。确认没问题后点「<b>打包下载全部裁剪图</b>」，选择文件夹结构，
+                            得到一个 ZIP：里面有裁剪图、标注预览、YOLO 标签和检测明细表。</p>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        {{ hint('<b>识别不理想？</b><br>先看「标注预览图」判断是<b>漏检</b>（该有几个框却一个都没有）还是<b>误检</b>（框到别的东西上）：<br>· 漏检 → 把置信度阈值调低、或勾选「多角度增强」<br>· 误检 → 把置信度阈值调高<br>· 同一个目标上出现两层框 → 把 IoU 调小', 'warn', 'fa-triangle-exclamation') }}
+                    </div>
+                    <div>
+                        {{ hint('<b>想批量重跑？</b><br>历史记录里的每一个任务都能随时重新下载；如果只是想把某一批图重新识别一遍，直接把图片重新拖进来再点开始即可，旧记录不会被覆盖。', '', 'fa-circle-info') }}
+                    </div>
+                </div>
+            </section>
+
+            <!-- ======================= 六、参数详解 ======================= -->
+            <section id="params" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-sliders text-violet-500"></i>六、参数详解</h3>
+                <p>所有参数在页面上<b>鼠标悬停都会显示同样的说明</b>，这里给出更完整的取值建议。</p>
+
+                <h4>A. 在线识别 / 裁剪 通用参数</h4>
+                <div class="overflow-x-auto">
+                    <table class="fe-param-table">
+                        <thead>
+                            <tr><th>参数</th><th>默认</th><th>作用</th><th>怎么调</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="pname">识别模型</td>
+                                <td class="pdefault">内置比色皿模型</td>
+                                <td>决定用哪套权重去框选目标，也决定了能识别哪些类别。</td>
+                                <td>用自己的数据训练了新模型，就在「模型库」上传后回到这里切换；换模型不需要重装软件。</td>
+                            </tr>
+                            <tr>
+                                <td class="pname">置信度阈值<br><span class="text-[11px] text-gray-400">conf</span></td>
+                                <td class="pdefault">{{ defaults.conf }}</td>
+                                <td>模型给出的每个框都有一个 0~1 的置信分数，低于该值的框会被直接丢弃。</td>
+                                <td><b>调高</b>（如 0.5~0.7）：框更少更可靠，但可能漏掉不太清晰的目标；<br>
+                                    <b>调低</b>（如 0.15~0.25）：尽量不漏，但可能出现误检。<br>
+                                    常用区间 0.3 ~ 0.5，从 {{ defaults.conf }} 开始试。</td>
+                            </tr>
+                            <tr>
+                                <td class="pname">重叠抑制 IoU<br><span class="text-[11px] text-gray-400">NMS</span></td>
+                                <td class="pdefault">{{ defaults.iou }}</td>
+                                <td>两个候选框重叠比例超过该阈值时，只保留分数高的那个，用来消除同一个目标上的重复框。</td>
+                                <td>同一个比色皿出现两三层框 → 调小到 0.3；<br>
+                                    并排的目标被误合并成一个 → 调大到 0.6。</td>
+                            </tr>
+                            <tr>
+                                <td class="pname">裁剪外扩边距<br><span class="text-[11px] text-gray-400">margin</span></td>
+                                <td class="pdefault">{{ defaults.margin }}</td>
+                                <td>裁剪时在检测框外额外留出的空白，按框自身宽高的比例计算。<b>0 = 严格按模型框裁剪</b>，不留多余背景。</td>
+                                <td>想让裁剪图保留一点边缘（避免裁得太紧）就填 <code>0.05</code>（多留 5%）；
+                                    上限 0.5（多留一半）。做训练数据一般用 0 或 0.05。</td>
+                            </tr>
+                            <tr>
+                                <td class="pname">多角度增强</td>
+                                <td class="pdefault">关闭</td>
+                                <td>对同一张图做旋转 × 多尺度的增强推理（TTA），再合并结果，对侧拍、倾斜、远距离目标更稳。</td>
+                                <td>只在<b>明显漏检</b>时开启；耗时约为单次推理的 20 倍，图片多时慎用。正着拍的常规照片不需要开。</td>
+                            </tr>
+                            <tr>
+                                <td class="pname">显示置信度下限</td>
+                                <td class="pdefault">0</td>
+                                <td>识别完成后，只显示不低于该分数的框——<b>只影响页面显示，不会改动已保存的结果</b>。</td>
+                                <td>想快速找出最可信的目标时往右拖；想看全部框就拖回 0。</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <h4>B. 提取帧参数（首页）</h4>
+                <div class="overflow-x-auto">
+                    <table class="fe-param-table">
+                        <thead>
+                            <tr><th>参数</th><th>默认</th><th>作用</th><th>怎么调</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td class="pname">提取帧数</td>
+                                <td class="pdefault">{{ limits.default_frames }}</td>
+                                <td>希望每个视频最终输出多少张清晰照片（{{ limits.min_frames }} ~ {{ limits.max_frames }}）。</td>
+                                <td>按视频长度和样品数量估：每个样品留 2~5 张比较稳。若视频里清晰稳定画面不足，会按实际数量交付并在结果里标注。</td>
+                            </tr>
+                            <tr>
+                                <td class="pname">智能选帧</td>
+                                <td class="pdefault">开启</td>
+                                <td>自动识别稳定段并剔除模糊 / 抖动 / 遮挡帧；关闭后变成等间隔抽帧。</td>
+                                <td>手持拍摄、有对焦过程时<b>务必开启</b>；三脚架固定机位且画面始终清晰时可以关闭。</td>
+                            </tr>
+                            <tr>
+                                <td class="pname">自动裁剪目标</td>
+                                <td class="pdefault">关闭</td>
+                                <td>在抽帧的同时用 YOLO 把目标区域抠出来，存到 ZIP 的 <code>crops/</code> 下。</td>
+                                <td>要做目标检测训练数据就开启；只要整幅照片就关闭（更快）。</td>
+                            </tr>
+                            <tr>
+                                <td class="pname">裁剪模式</td>
+                                <td class="pdefault">每帧最优目标</td>
+                                <td><b>single</b>：一帧里每个类别只保留得分最高的那个框；<br><b>multi</b>：一帧里的所有目标都保留。</td>
+                                <td>一个画面只有一个比色皿选 single；一排比色皿同时入镜选 multi。</td>
+                            </tr>
+                            <tr>
+                                <td class="pname">识别类别</td>
+                                <td class="pdefault">模型首类别</td>
+                                <td>只裁剪指定类别的目标（多类别模型才有意义）。</td>
+                                <td>不填则用模型里的第一个类别。</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <h4>C. 模型库参数</h4>
+                <div class="overflow-x-auto">
+                    <table class="fe-param-table">
+                        <thead>
+                            <tr><th>参数</th><th>作用</th><th>说明</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td class="pname">权重文件</td><td>要注册的 YOLO 模型。</td>
+                                <td><code>.onnx</code> 直接使用；<code>.pt</code> 会自动在本机转换为 ONNX（无需联网、无需开发环境，约数秒）。</td></tr>
+                            <tr><td class="pname">显示名称</td><td>列表里显示的名字。</td><td>建议写成「比色皿 v2」「6mm 皿」这种一眼能分辨的名字。</td></tr>
+                            <tr><td class="pname">输入尺寸</td><td>推理时的网络输入边长。</td>
+                                <td>一般保持 640，与训练时一致即可；改成别的值精度可能下降。</td></tr>
+                            <tr><td class="pname">类别名</td><td>模型的类别标签。</td>
+                                <td>留空会自动读取权重里带的类别名；读不到才需要手工按训练顺序填写。</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <!-- ======================= 四、典型场景 ======================= -->
+            <section id="workflow" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-diagram-project text-amber-500"></i>七、典型使用场景</h3>
+                <div class="space-y-4">
+                    <div class="border-l-4 border-emerald-400 pl-4">
+                        <h4 class="!mt-0">场景 1：把一段实验录像变成训练集</h4>
+                        <p>首页上传视频 → 开启「智能选帧」+「自动裁剪目标」→ 提取帧数填 50 → 处理完下载 ZIP。
+                            解压后 <code>crops/类别/</code> 里就是已经裁好的目标图，<code>labels/</code>（在线识别导出时）里是对应标注。</p>
+                    </div>
+                    <div class="border-l-4 border-primary-400 pl-4">
+                        <h4 class="!mt-0">场景 2：只拍了几张照片，想批量抠出比色皿</h4>
+                        <p>打开「在线识别」→ 一次拖入全部照片 → 默认参数开始识别 → 结果页逐张检查标注图 →
+                            点「打包下载全部裁剪图」，文件夹结构选「按类别」。</p>
+                    </div>
+                    <div class="border-l-4 border-amber-400 pl-4">
+                        <h4 class="!mt-0">场景 3：模型换了，想重跑旧数据</h4>
+                        <p>在「模型库」上传新权重 → 回到「在线识别」把图片重新拖一遍，或到「历史记录 → 在线识别记录」
+                            里回看旧任务确认参数。视频任务还可以在历史详情里用
+                            「重新识别并导出」换模型重跑，不必重新上传视频。</p>
+                    </div>
+                    <div class="border-l-4 border-violet-400 pl-4">
+                        <h4 class="!mt-0">场景 4：给实验结果留档</h4>
+                        <p>在历史记录列表的行内直接给任务写备注（如「第一批 6mm 比色皿 pH=7」），
+                            点「导出明细」下载 CSV，可直接粘进实验记录本。</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ======================= 五、输出文件 ======================= -->
+            <section id="files" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-folder-tree text-primary-500"></i>八、输出文件与目录</h3>
+                <p>「在线识别」打包下载的 ZIP，结构如下（三种文件夹组织方式内容相同，只是摆放不同）：</p>
+                <pre class="bg-gray-900 text-gray-100 text-xs rounded-xl p-4 overflow-x-auto mt-3 leading-relaxed"><code>detect_xxx_class.zip
+├── crops/
+│   ├── item/                       ← 按类别分文件夹（推荐，可直接作训练集）
+│   │   ├── 001_cuvette_a_01_item.jpg
+│   │   └── 002_cuvette_b_01_item.jpg
+│   └── ...
+├── annotated/                      ← 检测框画在原图上的预览（可关闭）
+│   └── 001_cuvette_a.jpg
+├── labels/                         ← YOLO 标注 txt（可关闭）
+│   └── 001_cuvette_a.txt
+├── classes.txt                     ← 类别编号对照（编号 ↔ 名称）
+├── metadata.json                   ← 全部参数、每张图的检测框与尺寸
+└── detections.csv                  ← 检测明细表（Excel 可直接打开）</code></pre>
+                <ul class="mt-3">
+                    <li><b>crops/</b>：裁剪出来的目标图，文件名前缀是「图片序号_原图名」，方便回溯到原图。</li>
+                    <li><b>labels/*.txt</b>：每行一个目标，格式为 <code>类别编号 中心x 中心y 宽 高</code>（都除以图片宽高做了归一化，范围 0~1），是 YOLO 的标准标注格式。</li>
+                    <li><b>metadata.json</b>：完整留档。里面记录了这次识别用的模型、置信度、IoU、外扩边距，以及每张图片每个框的像素坐标。</li>
+                    <li><b>detections.csv</b>：把上面的坐标摊平成一张表，方便做统计或者直接贴到报告里。</li>
+                </ul>
+
+                <h4>本地数据存放位置</h4>
+                <p>所有历史记录、上传的图片与裁剪图都保存在程序目录下的 <code>data/</code> 文件夹中：</p>
+                <pre class="bg-gray-900 text-gray-100 text-xs rounded-xl p-4 overflow-x-auto mt-3 leading-relaxed"><code>data/
+├── detect_jobs/     ← 在线识别的历史记录（每个任务一个文件夹）
+├── tasks/           ← 视频提取任务的状态文件
+├── frames/ videos/ uploads/   ← 视频任务的帧、视频、上传文件
+├── archives/        ← 打包好的 ZIP
+└── models/          ← 你在「模型库」上传的权重</code></pre>
+                <div class="mt-3">
+                    {{ hint('想换台电脑用？把整个程序文件夹（含 <code>data/</code>）一起拷过去即可，历史记录会跟着走。删除 <code>data/</code> 相当于恢复到全新状态，<b>请先确认不需要旧记录</b>。', 'warn', 'fa-triangle-exclamation') }}
+                </div>
+            </section>
+
+            <!-- ======================= 六、FAQ ======================= -->
+            
+            <!-- ======================= 九、算法细节 ======================= -->
+            <section id="algorithm" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-microchip text-violet-500"></i>九、算法细节（进阶）</h3>
+                <p>下面是仓库内 <code>docs/algorithm.md</code> 的完整内容：方向校正、候选采样、评分与稳定段、
+                    三模式分配、TTA 兜底、扩边转正、统计口径与配置表。<b>只想把工具用起来可以跳过本节</b>，
+                    排查「为什么比色皿横了 / 为什么帧数不够 / 为什么裁剪图识别不出来」时再回来查。</p>
+                {% if algorithm_available %}
+                {% if algorithm_toc %}
+                <div class="fe-md-toc">
+                    {% for item in algorithm_toc %}
+                    <a href="#{{ item.id }}">{{ item.text }}</a>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                <details class="fe-fold border border-gray-200 rounded-xl px-4 py-1">
+                    <summary><i class="fas fa-chevron-right caret"></i>展开全部算法说明（{{ algorithm_toc|length }} 个小节）</summary>
+                    <div class="pb-4 fe-md">{{ algorithm_html|safe }}</div>
+                </details>
+                {% else %}
+                {{ hint('未找到 <code>docs/algorithm.md</code>（可能被移动或未随程序打包）。算法说明仍可在程序目录的 docs 文件夹中查看。', 'warn', 'fa-triangle-exclamation') }}
+                {% endif %}
+            </section>
+
+            <!-- ======================= 十、常见问题 ======================= -->
+            <section id="faq" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-comments text-emerald-500"></i>十、常见问题</h3>
+                <div class="space-y-3 mt-4">
+
+                    <details class="fe-fold border border-gray-200 rounded-xl px-4 py-1">
+                        <summary><i class="fas fa-chevron-right caret"></i>双击图标后浏览器没自动打开怎么办？</summary>
+                        <div class="pb-3 text-[13.5px] text-gray-600 leading-relaxed">
+                            程序窗口里会打印一行「访问地址」，形如 <code>http://127.0.0.1:5000</code>，
+                            手动把它复制到浏览器地址栏即可。如果提示端口被占用，程序会自动改用别的端口，
+                            以窗口里显示的那个地址为准。
+                        </div>
+                    </details>
+
+                    <details class="fe-fold border border-gray-200 rounded-xl px-4 py-1">
+                        <summary><i class="fas fa-chevron-right caret"></i>提示「模型不可用」或识别报错？</summary>
+                        <div class="pb-3 text-[13.5px] text-gray-600 leading-relaxed">
+                            先确认「模型库」里至少有一个可用模型，且系统提示的默认模型状态正常。
+                            如果上传过自定义权重后又手工删除了 <code>data/models</code> 里的文件，
+                            该模型会失效——重新上传一次即可。内置模型始终可用，切换回内置模型可快速验证是否为权重问题。
+                        </div>
+                    </details>
+
+                    <details class="fe-fold border border-gray-200 rounded-xl px-4 py-1">
+                        <summary><i class="fas fa-chevron-right caret"></i>为什么明明有比色皿，却没有检出任何目标？</summary>
+                        <div class="pb-3 text-[13.5px] text-gray-600 leading-relaxed">
+                            按顺序排查：① 目标是不是太小或太模糊（裁剪图里能否一眼认出）；② 把置信度阈值降到 0.15 再试一次；
+                            ③ 拍摄角度太斜就勾选「多角度增强」；④ 目标样式和训练数据差异太大（换了一种比色皿 / 换了背景），
+                            这种情况需要补充这类样本重新训练模型，调参解决不了。
+                        </div>
+                    </details>
+
+                    <details class="fe-fold border border-gray-200 rounded-xl px-4 py-1">
+                        <summary><i class="fas fa-chevron-right caret"></i>同一个比色皿被框了好几次？</summary>
+                        <div class="pb-3 text-[13.5px] text-gray-600 leading-relaxed">
+                            说明重叠抑制不够强，把 <b>IoU 阈值调小</b>（例如 0.45 → 0.25）。
+                            如果框是「一个大框套一个小框」且两个都留着，多半是目标本身有内外两层特征，属于模型问题，
+                            可用「显示置信度下限」先隐藏低分框确认。
+                        </div>
+                    </details>
+
+                    <details class="fe-fold border border-gray-200 rounded-xl px-4 py-1">
+                        <summary><i class="fas fa-chevron-right caret"></i>识别很慢正常吗？</summary>
+                        <div class="pb-3 text-[13.5px] text-gray-600 leading-relaxed">
+                            取决于有没有独立显卡。有显卡时程序会自动走 GPU 加速（页面右侧「当前引擎」会显示）；
+                            没有显卡则用 CPU，单张可能几百毫秒到几秒。开启「多角度增强」会让耗时变为约 20 倍。
+                            另外第一张图会包含模型加载时间，通常比后续的慢。
+                        </div>
+                    </details>
+
+                    <details class="fe-fold border border-gray-200 rounded-xl px-4 py-1">
+                        <summary><i class="fas fa-chevron-right caret"></i>历史记录会一直保留吗？占多大空间？</summary>
+                        <div class="pb-3 text-[13.5px] text-gray-600 leading-relaxed">
+                            在线识别的记录会一直保留（原图 + 标注图 + 裁剪图），所以图片多了会占用磁盘。
+                            不需要的记录可以在列表里删除，勾选删除会连图片一起清掉。
+                            另外程序启动时会自动清理超过 7 天的临时导出 ZIP（可随时重新生成），不影响记录本身。
+                        </div>
+                    </details>
+
+                    <details class="fe-fold border border-gray-200 rounded-xl px-4 py-1">
+                        <summary><i class="fas fa-chevron-right caret"></i>能在这台电脑上直接删掉历史里某张图重来吗？</summary>
+                        <div class="pb-3 text-[13.5px] text-gray-600 leading-relaxed">
+                            目前不支持删除单张图，但可以直接把这张图重新拖进来单独识别一次，得到一份新的记录；
+                            或者删除整条记录后重新上传那一批图片。
+                        </div>
+                    </details>
+
+                    <details class="fe-fold border border-gray-200 rounded-xl px-4 py-1">
+                        <summary><i class="fas fa-chevron-right caret"></i>点「打包下载」没反应 / 很慢？</summary>
+                        <div class="pb-3 text-[13.5px] text-gray-600 leading-relaxed">
+                            图片多、体积大时首次打包需要几秒到几十秒，浏览器会等打包完成后才开始下载，请稍候。
+                            打包结果会缓存在任务目录里，同一个选项第二次点击是秒下的。
+                            另外请注意浏览器是否拦截了「多文件下载」。
+                        </div>
+                    </details>
+                </div>
+            </section>
+
+            <!-- ======================= 七、环境 ======================= -->
+            <section id="env" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-microchip text-violet-500"></i>十一、运行环境与性能</h3>
+                <ul>
+                    <li><b>免安装：</b>发布的程序是绿色版，解压后双击 <code>VideoFrameExtractor.exe</code> 即可运行，
+                        <b>目标电脑不需要装 Python 或任何依赖</b>。首次启动约需 5~20 秒（要加载推理引擎）。</li>
+                    <li><b>推理引擎自动选择：</b>检测到独立显卡 / 核显时走 DirectML GPU 加速，否则自动回退到 CPU 加速，
+                        无需手工配置。当前这台机器用的是哪种，可在「在线识别」页右侧看到。</li>
+                    <li><b>浏览器：</b>程序启动后会自动打开系统默认浏览器；推荐 Chrome / Edge 等现代浏览器。
+                        界面也可在平板、手机上访问（同一局域网内用 <code>http://电脑IP:端口</code>）。</li>
+                    <li><b>网络：</b>识别、裁剪、打包全部在<b>本机</b>完成，照片不会上传到任何服务器；
+                        界面所需的样式与图标资源已随程序一起打包，<b>完全断网也能正常使用</b>
+                        （只有本地资源缺失时才会尝试加载公共 CDN）。</li>
+                    <li><b>容量参考：</b>单个视频上限 {{ limits.max_video_mb }} MB，
+                        单次在线识别最多 {{ limits.max_images }} 张图，视频任务同时最多 {{ limits.concurrency }} 个并发执行。</li>
+                </ul>
+
+                <div class="mt-4">
+                    {{ hint('默认参数：置信度 <b>' ~ defaults.conf ~ '</b> · IoU <b>' ~ defaults.iou
+                            ~ '</b> · 外扩边距 <b>' ~ defaults.margin
+                            ~ '</b>（严格按模型框裁剪，不留额外边距）· 导出 JPEG 质量 <b>'
+                            ~ defaults.frame_quality ~ '</b>。', 'ok', 'fa-sliders') }}
+                </div>
+            </section>
+
+            <!-- ======================= 八、界面与分页 ======================= -->
+            <section id="ui" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-table-cells text-emerald-500"></i>十二、界面、分页与快捷键</h3>
+                <p>结果图片多的时候，默认按「<b>3 行 × 5 列 = 每页 15 张</b>」展示；所有分页设置都常驻在
+                    结果工具条下方，<b>不会因为页数变化而消失</b>，改完立即生效并被记住（下次打开仍然是你的设置）。</p>
+
+                <h4>结果区</h4>
+                <ul>
+                    <li><b>视图</b>：简要平铺（默认，缩略图 + 关键统计）/ 详细平铺（大图 + 标注 + 裁剪明细）/ 列表（一行一条，快速扫）。</li>
+                    <li><b>每页</b>：5 / 10 / 15 / 20 / 30 / 50 / 100 张；<b>每行</b>：2 / 3 / 4 / 5 / 6 / 8 张（仅影响简要平铺）。</li>
+                    <li><b>翻页</b>：上一页 / 下一页 / 直接填页码跳转；<kbd>PgUp</kbd>、<kbd>PgDn</kbd> 同样可以翻页。</li>
+                    <li><b>筛选与排序</b>：全部 / 有检出 / 未检出 / 失败，配合「每页」一起用于分批核对。</li>
+                </ul>
+
+                <h4>其他页面的分页</h4>
+                <ul>
+                    <li>首页「帧预览」「裁剪图预览」弹窗：默认每页 24 张，自带翻页，不会一次塞进几百张。</li>
+                    <li>历史记录页：视频任务与在线识别记录各自独立分页；「每页」条数可改并会被记住。</li>
+                    <li>浓度梯度面板：可选裁剪图默认每页 48 张、每行 6 张，同样可改。</li>
+                </ul>
+
+                <h4>常用快捷键</h4>
+                <ul>
+                    <li><kbd>Ctrl</kbd> + <kbd>V</kbd>：把剪贴板里的截图直接加入待识别清单</li>
+                    <li><kbd>Enter</kbd>：开始识别；<kbd>Shift</kbd> + <kbd>Enter</kbd>：只重跑未检出 / 失败的图片</li>
+                    <li><kbd>←</kbd> <kbd>→</kbd> 切换大图 · <kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd> 缩放 / 适应 · <kbd>R</kbd> 旋转 · <kbd>Esc</kbd> 关闭</li>
+                </ul>
+
+                <div class="mt-4">
+                    {{ hint('所有分页/视图偏好都保存在这台电脑的浏览器里（不占软件数据目录）；'
+                            '换浏览器或清理浏览器数据后会回到默认的「简要平铺 · 每页 15 张 · 每行 5 张」。',
+                            '', 'fa-circle-info') }}
+                </div>
+            </section>
+
+            <section id="accounts" class="bg-white rounded-2xl border border-gray-200 p-6 md:p-7">
+                <h3><i class="fas fa-users text-primary-500"></i>十三、账号、配额与视频压缩</h3>
+
+                <h4>账号与数据隔离</h4>
+                <ul>
+                    <li>首次部署后<b>第一个注册的账号自动成为管理员</b>；之后注册需要管理员提供的邀请码。</li>
+                    <li>每个账号只能看到自己的提取任务、在线识别记录、压缩任务与文件；访问他人记录会返回 404。</li>
+                    <li>管理员可在「管理」页面创建账号、重置密码、停用账号、调整弹性配额或删除用户（连同其全部数据）。</li>
+                    <li>「账户」页面可以修改密码，并查看当前存储用量、配额与服务器剩余空间。</li>
+                </ul>
+
+                <h4>上传与存储限制</h4>
+                <ul>
+                    <li>单个视频最大 <b>{{ limits.max_video_mb }}MB</b>，超出会在上传前被拒绝（HTTP 413）。</li>
+                    <li>在线识别单张图片最大 <b>{{ limits.max_image_mb }}MB</b>，单个识别任务最多 <b>{{ limits.max_images }}</b> 张。</li>
+                    <li>新账号<b>默认不限额</b>，按需弹性使用服务器空间；几个人共用时无需逐个分配。管理员可给个别账号设上限，也可在管理页「全部设为不限额」恢复弹性。</li>
+                    <li>真正的硬保护是服务器磁盘保留空间（默认 5GB）：剩余空间低于保留线时上传返回 507，提示会给出你的账号用量与清理入口。</li>
+                    <li>视频任务完成后会保留源视频（可在配置中关闭 <code>KEEP_SOURCE_VIDEO</code> 以节省空间）；删除任务会同时删除帧、源视频与 ZIP。</li>
+                </ul>
+
+                <h4>批量视频压缩</h4>
+                <ul>
+                    <li>打开「<a href="{{ url_for('frame_extractor.compress_page') }}" class="text-primary-600 hover:underline">压缩</a>」页面，一次可选择最多 {{ limits.compress_max_items }} 个视频，服务器用 ffmpeg 批量压缩。</li>
+                    <li>四档预设：最小体积（640p）/ 均衡（1280p）/ 高质量（1920p）/ 仅压缩不缩放；不会把小视频放大。</li>
+                    <li>压缩完成后可单个下载、打包 ZIP，或直接「去提取帧」，无需重新上传。</li>
+                    <li>压缩结果保留 {{ limits.compress_retention_days }} 天，过期会自动清理，请及时下载。</li>
+                </ul>
+
+                <h4>服务器部署提示</h4>
+                <ul>
+                    <li>Linux 服务器只需安装 ffmpeg 与 CPU 版依赖（不含 torch / DirectML），
+                        部署步骤见项目内的 <code>deploy/README.md</code>。</li>
+                    <li>服务器上的模型库<b>只支持 <code>.onnx</code></b>；<code>.pt</code> 请在本地用桌面版转换后再上传。</li>
+                    <li>2 核 2G 小服务器建议 1~3 人同时使用：视频任务一次跑 1 个，压缩任务每个占 2 个线程。</li>
+                    <li>公网用 IP 访问时保持 <code>SESSION_COOKIE_SECURE=0</code>；配置域名 + HTTPS 后改为 1。</li>
+                    <li>可用 <code>/healthz</code> 查看服务状态、ffmpeg 是否可用与磁盘剩余空间。</li>
+                </ul>
+            </section>
+
+            <div class="text-center py-2">
+                <a href="{{ url_for('frame_extractor.detect_page') }}" class="fe-btn primary">
+                    <i class="fas fa-search-location"></i>去试试在线识别
+                </a>
+                <a href="{{ url_for('frame_extractor.index') }}" class="fe-btn ghost ml-2">
+                    <i class="fas fa-upload"></i>提取视频帧
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

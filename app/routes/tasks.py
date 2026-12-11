@@ -1,5 +1,6 @@
 """Task status, cancellation, downloads and frame serving."""
 import os
+import re
 import json
 import uuid
 import zipfile
@@ -12,6 +13,7 @@ from flask import (
 )
 
 from . import frame_extractor_bp
+from .auth import current_user_id, owned_task_or_404
 from ..extensions import get_extension
 from ..services.task_manager import TaskStatus
 from ..utils.validation import (
@@ -20,15 +22,7 @@ from ..utils.validation import (
 
 
 def _get_task_or_404(task_id):
-    try:
-        validate_task_id(task_id)
-    except ValueError:
-        abort(400)
-    ext = get_extension()
-    task = ext.task_manager.get_task(task_id)
-    if not task:
-        abort(404)
-    return ext, task
+    return owned_task_or_404(task_id)
 
 
 @frame_extractor_bp.route('/api/task/<task_id>', methods=['GET'])
@@ -77,6 +71,23 @@ def get_frame(task_id, filename):
     # already contains os.sep (backslash on Windows).
     return send_from_directory(
         ext.settings.frame_folder, posixpath.join(task_id, filename),
+        mimetype='image/jpeg')
+
+
+_CROP_PATH_RE = re.compile(r'^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$')
+
+
+@frame_extractor_bp.route('/api/task/<task_id>/crop-file/<path:subpath>',
+                          methods=['GET'])
+def get_crop_file(task_id, subpath):
+    """Serve a cropped region by ZIP arc name (``name.jpg`` or
+    ``Cuvette/name.jpg`` when grouped by class)."""
+    ext, _task = _get_task_or_404(task_id)
+    if not _CROP_PATH_RE.match(subpath) or '..' in subpath.split('/'):
+        abort(400)
+    return send_from_directory(
+        ext.settings.frame_folder,
+        posixpath.join(task_id, 'crops', subpath),
         mimetype='image/jpeg')
 
 
@@ -132,18 +143,23 @@ def start_batch_pack():
         abort(400)
 
     # Validate up-front so obvious problems fail before a thread starts.
+    uid = current_user_id()
     for tid in ids:
-        task = ext.task_manager.get_task(tid)
+        task = ext.task_manager.get_task(tid, user_id=uid)
         if not task:
             abort(404)
         if task['status'] != TaskStatus.COMPLETED:
             abort(409)
 
-    from ..services.batch_packager import normalize_flat
+    from ..services.batch_packager import normalize_flat, normalize_crop_classify
     flat = normalize_flat(request.values.get('flat'))
+    crop_classify = normalize_crop_classify(
+        request.values.get('crop_classify'))
     reuse = False
     try:
-        job_id = ext.packager.submit(ids, flat=flat)
+        job_id = ext.packager.submit(ids, flat=flat,
+                                     crop_classify=crop_classify,
+                                     user_id=uid)
         status = ext.packager.status(job_id)
         reuse = bool(status.get('done')) and status.get('status') == 'done' \
             and status.get('percent') == 100
@@ -159,7 +175,7 @@ def batch_pack_status(job_id):
     """Progress of a packaging job (polled by the UI)."""
     ext = get_extension()
     try:
-        st = ext.packager.status(job_id)
+        st = ext.packager.status(job_id, user_id=current_user_id())
     except Exception as exc:  # noqa: BLE001
         return jsonify({'error': str(exc)}), 404
     payload = {
@@ -172,6 +188,7 @@ def batch_pack_status(job_id):
         'error': st['error'],
         'task_count': st['task_count'],
         'flat': st['flat'],
+        'crop_classify': st.get('crop_classify', True),
         'ready': st['status'] == 'done',
         'download_url': f'/api/batch/pack/{job_id}/file'
         if st['status'] == 'done' else None,
@@ -183,9 +200,10 @@ def batch_pack_status(job_id):
 def batch_pack_file(job_id):
     """Download the finished ZIP for a packaging job."""
     ext = get_extension()
+    uid = current_user_id()
     try:
-        path = ext.packager.path(job_id)
-        name = ext.packager.download_name(job_id)
+        path = ext.packager.path(job_id, user_id=uid)
+        name = ext.packager.download_name(job_id, user_id=uid)
     except Exception as exc:  # noqa: BLE001
         return jsonify({'error': str(exc)}), 404
     if not os.path.isfile(path):
@@ -233,7 +251,7 @@ def download_batch():
 
     tasks = []
     for tid in ids:
-        task = ext.task_manager.get_task(tid)
+        task = ext.task_manager.get_task(tid, user_id=current_user_id())
         if not task:
             abort(404)
         if task['status'] != TaskStatus.COMPLETED:
@@ -241,10 +259,14 @@ def download_batch():
         tasks.append(task)
 
     from ..services.batch_packager import (
-        build_folder_names, normalize_flat,
+        build_folder_names, normalize_flat, normalize_crop_classify,
+        plan_crop_arcnames,
     )
     flat = normalize_flat(request.args.get('flat'))
+    crop_classify = normalize_crop_classify(
+        request.args.get('crop_classify'))
     folders = build_folder_names(tasks)
+    crop_pairs = plan_crop_arcnames(folders, tasks, flat, crop_classify)
 
     out_path = os.path.join(
         ext.settings.archive_folder, f'batch_{uuid.uuid4().hex}.zip')
@@ -252,9 +274,12 @@ def download_batch():
         'created_at': datetime.now().isoformat(),
         'task_count': len(tasks),
         'layout': 'flat' if flat else 'grouped',
+        'crop_layout': 'classified' if crop_classify else 'flat',
+        'crops_total': len(crop_pairs),
         'tasks': [],
     }
-    with zipfile.ZipFile(out_path, 'w', zipfile.ZIP_DEFLATED) as zf:
+    # JPEGs are already compressed; store them (JSON metadata is deflated).
+    with zipfile.ZipFile(out_path, 'w', zipfile.ZIP_STORED) as zf:
         for task in tasks:
             tid = task['task_id']
             r = task['result']
@@ -265,6 +290,7 @@ def download_batch():
                 if not os.path.isfile(src):
                     continue
                 zf.write(src, name if flat else f'{folder}/{name}')
+            crops = r.get('crops')
             meta = {
                 'task_id': tid,
                 'source_video': task['video_filename'],
@@ -276,19 +302,39 @@ def download_batch():
                 'frame_timestamps': r['frames']['timestamps'],
                 'frame_source_frames': r.get('source_frames', []),
             }
+            if crops:
+                cstats = crops.get('stats') or {}
+                meta['crop'] = {
+                    'class': crops.get('class'),
+                    'classes': crops.get('classes'),
+                    'mode': crops.get('mode'),
+                    'model': crops.get('model'),
+                    'crops_extracted': crops.get('count'),
+                    'detection_rate': cstats.get('detection_rate'),
+                    'class_counts': cstats.get('class_counts'),
+                    'crop_files': crops.get('files'),
+                }
             meta_name = f'_meta_{folder}.json' if flat \
                 else f'{folder}/metadata.json'
             zf.writestr(meta_name,
-                        json.dumps(meta, ensure_ascii=False, indent=2))
+                        json.dumps(meta, ensure_ascii=False, indent=2),
+                        compress_type=zipfile.ZIP_DEFLATED)
             summary['tasks'].append({
                 'task_id': tid,
                 'source_video': task['video_filename'],
                 'folder': folder,
                 'frames_extracted': r['frames']['count'],
+                'crops_extracted': crops.get('count') if crops else 0,
                 'warnings': r.get('warnings', []),
             })
+        for cid, src_arc, zip_arc in crop_pairs:
+            src = os.path.join(ext.settings.frame_folder, cid, 'crops',
+                               *src_arc.replace('\\', '/').split('/'))
+            if os.path.isfile(src):
+                zf.write(src, zip_arc)
         zf.writestr('batch_summary.json',
-                    json.dumps(summary, ensure_ascii=False, indent=2))
+                    json.dumps(summary, ensure_ascii=False, indent=2),
+                    compress_type=zipfile.ZIP_DEFLATED)
 
     @after_this_request
     def _remove_temp(response):

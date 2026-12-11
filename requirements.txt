@@ -1,3 +1,41 @@
-Flask>=2.0,<4
-opencv-python-headless>=4.8
-numpy>=1.24
+# ==================================================================
+# 视频帧提取器 运行时依赖
+# 安装： pip install -r requirements.txt
+# 打包： pip install -r requirements-dev.txt
+# ==================================================================
+
+# CPU 版 torch / torchvision（仅用于应用内 .pt -> ONNX 转换，无需 CUDA）
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# Web 框架
+Flask==3.1.3
+Werkzeug>=3.0
+Jinja2>=3.1
+itsdangerous>=2.2
+click>=8.1
+
+# 图像 / 数值 / 绘图
+numpy==1.26.4
+opencv-python-headless==4.10.0.84
+scipy==1.13.1
+pandas==2.3.3
+matplotlib==3.9.4
+seaborn==0.13.2
+pillow==11.3.0
+PyYAML==6.0.3
+
+# 推理加速：有显卡走 DirectML GPU（N卡/A卡/Intel 核显），无显卡自动回退 CPU
+onnxruntime-directml==1.19.2
+onnx==1.19.1
+
+# 应用内 .pt -> ONNX 转换（CPU 版 torch + ultralytics）
+torch==1.9.1+cpu
+torchvision==0.10.1+cpu
+ultralytics==8.3.208
+ultralytics-thop==2.2.2
+onnxslim==0.1.98
+tqdm==4.70.1
+
+# 工具
+requests==2.32.5
+psutil==7.2.2

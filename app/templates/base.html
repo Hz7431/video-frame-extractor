@@ -4,10 +4,25 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="视频帧提取工具 - 用于图像识别训练数据准备">
+    <meta name="theme-color" content="#2563eb">
     <title>{% block title %}视频帧提取器{% endblock %}</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    {# 内联 SVG 图标：避免浏览器自动请求 /favicon.ico 产生 404 #}
+    <link rel="icon" type="image/svg+xml"
+          href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Cpath d='M18 22h20a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V26a4 4 0 0 1 4-4z' fill='%23fff'/%3E%3Cpath d='M45 26l8-4v20l-8-4z' fill='%2360a5fa'/%3E%3C/svg%3E">
+    <link rel="apple-touch-icon"
+          href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Cpath d='M18 22h20a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H18a4 4 0 0 1-4-4V26a4 4 0 0 1 4-4z' fill='%23fff'/%3E%3Cpath d='M45 26l8-4v20l-8-4z' fill='%2360a5fa'/%3E%3C/svg%3E">
+    {# 样式资源优先使用内置的本地副本（离线可用）；本地文件缺失时自动回退到 CDN。 #}
+    <script src="{{ url_for('static', filename='vendor/tailwind.js') }}"></script>
+    <script>
+        if (!window.tailwind) {
+            document.write('<script src="https://cdn.tailwindcss.com"><\/script>');
+        }
+    </script>
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='vendor/fontawesome/css/all.min.css') }}"
+          onerror="this.onerror=null;this.href='https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css';">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
     <script>
         tailwind.config = {
             theme: {
@@ -43,44 +58,149 @@
 <body class="bg-gray-50 min-h-screen flex flex-col">
     <!-- Navigation -->
     <nav class="bg-white shadow-sm border-b border-gray-200 sticky top-0 z-50">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="flex justify-between h-16">
-                <div class="flex items-center">
-                    <a href="{{ url_for('frame_extractor.index') }}" class="flex items-center space-x-3">
-                        <div class="w-10 h-10 bg-primary-500 rounded-lg flex items-center justify-center">
-                            <i class="fas fa-film text-white text-lg"></i>
-                        </div>
-                        <div>
-                            <h1 class="text-xl font-bold text-gray-900">视频帧提取器</h1>
-                            <p class="text-xs text-gray-500 hidden sm:block">ML训练数据准备工具</p>
-                        </div>
-                    </a>
-                </div>
-                <div class="flex items-center space-x-1 sm:space-x-4">
+        <div class="max-w-7xl mx-auto px-2 sm:px-6 lg:px-8">
+            <div class="flex items-center h-16 gap-2">
+                <a href="{{ url_for('frame_extractor.index') }}"
+                   class="flex items-center gap-2.5 shrink-0 pr-1">
+                    <div class="w-9 h-9 sm:w-10 sm:h-10 bg-primary-500 rounded-lg flex items-center justify-center shrink-0">
+                        <i class="fas fa-film text-white text-base sm:text-lg"></i>
+                    </div>
+                    <div class="hidden md:block">
+                        <h1 class="text-lg font-bold text-gray-900 leading-tight">视频帧提取器</h1>
+                        <p class="text-[11px] text-gray-500 leading-tight">ML 训练数据准备工具</p>
+                    </div>
+                </a>
+                {# 小屏横向滚动，避免导航项被折叠隐藏 #}
+                <div class="flex-1 min-w-0 flex items-center justify-end gap-0.5 sm:gap-1 overflow-x-auto fe-no-scrollbar">
                     <a href="{{ url_for('frame_extractor.index') }}"
-                       class="px-3 py-2 rounded-lg text-sm font-medium transition-colors
-                              {% if request.endpoint == 'frame_extractor.index' %}
-                                  bg-primary-100 text-primary-700
-                              {% else %}
-                                  text-gray-600 hover:bg-gray-100
-                              {% endif %}">
-                        <i class="fas fa-upload mr-1 sm:mr-2"></i>
+                       class="fe-nav-link primary {% if request.endpoint == 'frame_extractor.index' %}on{% endif %}"
+                       title="提取帧"
+                       data-tip-title="提取帧（主功能）"
+                       data-tip="上传视频，自动筛出清晰、稳定的画面帧，可选 YOLO 裁剪比色皿区域，打包 ZIP 下载。">
+                        <i class="fas fa-upload"></i>
                         <span class="hidden sm:inline">提取帧</span>
                     </a>
+                    <a href="{{ url_for('frame_extractor.detect_page') }}"
+                       class="fe-nav-link primary {% if request.endpoint == 'frame_extractor.detect_page' %}on{% endif %}"
+                       title="在线识别"
+                       data-tip-title="在线识别（主功能）"
+                       data-tip="批量上传图片，用模型自动框出比色皿/目标并裁剪导出；结果会保存为历史记录。">
+                        <i class="fas fa-search-location"></i>
+                        <span class="hidden sm:inline">在线识别</span>
+                    </a>
+                    <span class="hidden sm:block w-px h-5 bg-gray-200 mx-1 shrink-0" aria-hidden="true"></span>
+                    <a href="{{ url_for('frame_extractor.compress_page') }}"
+                       class="fe-nav-link {% if request.endpoint == 'frame_extractor.compress_page' %}on{% endif %}"
+                       title="视频压缩"
+                       data-tip-title="批量压缩"
+                       data-tip="批量压缩视频体积（ffmpeg），压缩完成后可直接下载，或一键送去提取帧。">
+                        <i class="fas fa-compress"></i>
+                        <span class="hidden sm:inline">压缩</span>
+                    </a>
                     <a href="{{ url_for('frame_extractor.history_page') }}"
-                       class="px-3 py-2 rounded-lg text-sm font-medium transition-colors
-                              {% if request.endpoint == 'frame_extractor.history_page' %}
-                                  bg-primary-100 text-primary-700
-                              {% else %}
-                                  text-gray-600 hover:bg-gray-100
-                              {% endif %}">
-                        <i class="fas fa-history mr-1 sm:mr-2"></i>
+                       class="fe-nav-link {% if request.endpoint == 'frame_extractor.history_page' %}on{% endif %}"
+                       title="历史记录"
+                       data-tip-title="历史记录"
+                       data-tip="查看、筛选、下载或删除以往的视频提取任务与在线识别记录。">
+                        <i class="fas fa-history"></i>
                         <span class="hidden sm:inline">历史记录</span>
                     </a>
+                    <a href="{{ url_for('frame_extractor.models_page') }}"
+                       class="fe-nav-link {% if request.endpoint == 'frame_extractor.models_page' %}on{% endif %}"
+                       title="模型库"
+                       data-tip-title="模型库"
+                       data-tip="上传自己的 YOLO 权重（.onnx 直接用，.pt 自动转换），随时切换识别模型。">
+                        <i class="fas fa-brain"></i>
+                        <span class="hidden sm:inline">模型库</span>
+                    </a>
+                    <a href="{{ url_for('frame_extractor.help_page') }}"
+                       class="fe-nav-link {% if request.endpoint == 'frame_extractor.help_page' %}on{% endif %}"
+                       title="使用指南"
+                       data-tip-title="使用指南"
+                       data-tip="功能介绍、参数详解、3 步快速入门与常见问题，第一次使用建议先看这里。">
+                        <i class="fas fa-circle-question"></i>
+                        <span class="hidden sm:inline">使用指南</span>
+                    </a>
+                    {% if g.user %}
+                    <span class="hidden sm:block w-px h-6 bg-gray-200 mx-1 shrink-0"></span>
+                    <span class="hidden md:inline text-sm text-gray-600 px-1 shrink-0 max-w-[8rem] truncate"
+                          title="{{ g.user.username }}">
+                        <i class="fas fa-user-circle text-gray-400 mr-1"></i>{{ g.user.username }}
+                    </span>
+                    <a href="{{ url_for('frame_extractor.account_page') }}"
+                       class="fe-nav-link {% if request.endpoint == 'frame_extractor.account_page' %}on{% endif %}"
+                       title="账户">
+                        <i class="fas fa-id-card"></i>
+                        <span class="hidden sm:inline">账户</span>
+                    </a>
+                    {% if g.user.is_admin %}
+                    <a href="{{ url_for('frame_extractor.admin_users_page') }}"
+                       class="fe-nav-link {% if request.endpoint == 'frame_extractor.admin_users_page' %}on{% endif %}"
+                       title="用户管理">
+                        <i class="fas fa-users-gear"></i>
+                        <span class="hidden sm:inline">管理</span>
+                    </a>
+                    {% endif %}
+                    <form method="post" action="{{ url_for('frame_extractor.logout') }}" class="shrink-0">
+                        <button type="submit" class="fe-nav-link" title="退出登录">
+                            <i class="fas fa-right-from-bracket"></i>
+                            <span class="hidden sm:inline">退出</span>
+                        </button>
+                    </form>
+                    {% endif %}
                 </div>
             </div>
         </div>
     </nav>
+
+    {# 上次被中断（服务重启）的任务：给出「继续 / 稍后」的选择。
+       页面本身只对已登录用户（或关闭鉴权的部署）渲染，因此这里无需再判 g.user。 #}
+    <div id="interrupted-banner" class="hidden max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 w-full">
+        <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 shadow-sm">
+            <div class="flex flex-wrap items-start gap-3">
+                <i class="fas fa-triangle-exclamation text-amber-500 mt-0.5"></i>
+                <div class="flex-1 min-w-0">
+                    <p class="text-sm font-semibold text-amber-900">
+                        上次有 <span id="interrupted-count">0</span> 个任务没有处理完
+                    </p>
+                    <p class="text-xs text-amber-700 mt-0.5">
+                        服务重启打断了这些任务，源视频已保留，可以直接继续，不需要重新上传。
+                    </p>
+                    <ul id="interrupted-list" class="hidden mt-2 space-y-1 text-xs text-amber-800"></ul>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                    <button id="interrupted-retry-all" type="button"
+                            class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-medium">
+                        <i class="fas fa-rotate-right mr-1"></i>继续处理全部
+                    </button>
+                    <button id="interrupted-toggle" type="button"
+                            class="px-3 py-1.5 rounded-lg bg-white border border-amber-200 hover:bg-amber-100 text-amber-800 text-xs">
+                        查看明细
+                    </button>
+                    <a id="interrupted-history" href="{{ url_for('frame_extractor.history_page') }}"
+                       class="px-3 py-1.5 rounded-lg bg-white border border-amber-200 hover:bg-amber-100 text-amber-800 text-xs">
+                        去历史记录
+                    </a>
+                    <button id="interrupted-dismiss" type="button"
+                            class="px-2 py-1.5 rounded-lg hover:bg-amber-100 text-amber-700 text-xs">
+                        稍后
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4 w-full">
+        {% for category, message in messages %}
+        <div class="mb-2 px-3 py-2 rounded-lg text-sm {% if category == 'error' %}bg-red-50 text-red-600 border border-red-100{% else %}bg-emerald-50 text-emerald-700 border border-emerald-100{% endif %}">
+            {{ message }}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+    {% endwith %}
 
     <!-- Main Content -->
     <main class="flex-1">
@@ -92,6 +212,9 @@
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <p class="text-center text-sm text-gray-500">
                 视频帧提取工具 - 智能筛选 · 快速处理 · 一键下载
+                <span class="mx-2 text-gray-300">|</span>
+                <a href="{{ url_for('frame_extractor.help_page') }}"
+                   class="text-primary-500 hover:text-primary-600">使用指南</a>
             </p>
         </div>
     </footer>
@@ -101,6 +224,7 @@
 
     <!-- Common JS utilities -->
     <script src="{{ url_for('static', filename='js/common.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/interrupted.js') }}"></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>
