@@ -43,16 +43,18 @@ LOGIN=$(printf '%s' "$USER_JSON" | grep -o '"login": *"[^"]*"' | head -1 | cut -
 echo "已登录: $LOGIN"
 
 echo "==> 2/6 确认发布包（从 release-manifest.json 读取）"
-python - <<PY > "$TMP_DIR/assets.tsv"
-import json, os
+python - "$TMP_DIR/assets.tsv" <<'PY'
+import json, os, sys
 m = json.load(open("desktop/dist/release-manifest.json", encoding="utf-8"))
+rows = []
 for x in m:
-    p = x["Zip"]
+    p = "desktop/dist/" + os.path.basename(x["Zip"])
     assert os.path.isfile(p), f"缺少发布包: {p}"
-    print(os.path.basename(p), p, x["ZipSHA256"], sep="\t")
+    rows.append(os.path.basename(p) + "\t" + p + "\t" + x["ZipSHA256"])
+open(sys.argv[1], "w", encoding="utf-8").write("\n".join(rows) + "\n")
 PY
 [ -s "$TMP_DIR/assets.tsv" ] || die "manifest 中没有发布包"
-cat "$TMP_DIR/assets.tsv" | while IFS=$'\t' read -r n _ s; do echo "  $n  sha256=${s,,}"; done
+while IFS=$'\t' read -r n _ s; do echo "  $n  sha256=${s,,}"; done < "$TMP_DIR/assets.tsv"
 
 echo "==> 3/6 创建仓库（已存在则跳过）"
 if curl -sf "${API_HDR[@]}" "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME" >/dev/null; then
@@ -77,11 +79,11 @@ fi
 git push origin "$TAG" 2>/dev/null || echo "远端 tag 已存在，跳过"
 echo "源码与 tag 已推送"
 
-# ---- Release body：从 CHANGELOG 抽取该版本段落 ----
+# ---- Release body：从 CHANGELOG 抽取该版本段落（Python 直接以 UTF-8 写文件） ----
 echo "==> 5/6 创建/更新 Release"
-python - "$TAG" > "$TMP_DIR/release_body.md" <<'PY'
+python - "$TAG" "$TMP_DIR/release_body.md" <<'PY'
 import re, sys
-tag = sys.argv[1]
+tag, dest = sys.argv[1], sys.argv[2]
 lines = open("desktop/CHANGELOG.md", encoding="utf-8").read().splitlines()
 out, on = [], False
 for ln in lines:
@@ -92,9 +94,9 @@ for ln in lines:
     if on: out.append(ln)
 if not out:
     out = [f"## {tag}", "", "详见 desktop/CHANGELOG.md"]
-print("\n".join(out).strip())
+open(dest, "w", encoding="utf-8").write("\n".join(out).strip())
 PY
-cat "$TMP_DIR/release_body.md" >> "$TMP_DIR/release_full.md"
+cp "$TMP_DIR/release_body.md" "$TMP_DIR/release_full.md"
 cat >> "$TMP_DIR/release_full.md" <<'EOF'
 
 
@@ -142,7 +144,7 @@ while IFS=$'\t' read -r n p s; do
   echo "上传 $n（$(du -h "$p" | cut -f1)）..."
   curl -sf -X POST "${UPLOAD_URL}?name=$n" "${API_HDR[@]}" \
     -H "Content-Type: application/zip" --data-binary @"$p" >/dev/null || die "上传 $n 失败"
-  echo "  ✓ $n"
+  echo "  ✓ $n 完成"
 done < "$TMP_DIR/assets.tsv"
 
 echo ""
