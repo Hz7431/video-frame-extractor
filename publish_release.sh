@@ -19,7 +19,11 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
 # ---- 版本：参数优先，否则读 CHANGELOG 第一个 ## vX.Y.Z ----
-TAG="${1:-$(grep -m1 -oE '^## v[0-9]+\.[0-9]+\.[0-9]+' desktop/CHANGELOG.md | awk '{print $2}')}"
+if [ -n "${1:-}" ]; then
+  TAG="$1"
+else
+  TAG=$(grep -m1 -oE '^## v[0-9]+\.[0-9]+\.[0-9]+' desktop/CHANGELOG.md | cut -d' ' -f2)
+fi
 [ -n "$TAG" ] || { echo "✗ 无法从 CHANGELOG 读取版本号，请显式传入：bash publish_release.sh v1.3.4" >&2; exit 1; }
 RELEASE_TITLE="CuvetteStudio $TAG - Windows 桌面版"
 
