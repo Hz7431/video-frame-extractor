@@ -112,7 +112,7 @@ cat >> "$TMP_DIR/release_full.md" <<'EOF'
 | 文件 | SHA256 |
 | --- | --- |
 EOF
-while IFS=$'\t' read -r n _ s; do printf '| %s | `%s` |\n' "$n" "${s,,}" >> "$TMP_DIR/release_full.md"; done < "$TMP_DIR/assets.tsv"
+while IFS=$'\t' read -r n _ s <&3; do printf '| %s | `%s` |\n' "$n" "${s,,}" >> "$TMP_DIR/release_full.md"; done 3< "$TMP_DIR/assets.tsv"
 
 python - "$TAG" "$RELEASE_TITLE" "$TMP_DIR/release_full.md" "$TMP_DIR/release.json" <<'PY'
 import json, sys
@@ -139,7 +139,7 @@ UPLOAD_URL=$(printf '%s' "$RELEASE_JSON" | grep -o '"upload_url": *"[^"]*"' | he
 echo "==> 6/6 上传 exe zip（同名 asset 先删后传，保证可重复）"
 EXISTING=$(curl -sf "${API_HDR[@]}" \
   "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/tags/$TAG" || true)
-while IFS=$'\t' read -r n p s; do
+while IFS=$'\t' read -r n p s <&3; do
   if printf '%s' "$EXISTING" | grep -q "\"name\": *\"$n\""; then
     AID=$(printf '%s' "$EXISTING" | python -c 'import json,sys; d=json.load(sys.stdin); print(next((a["id"] for a in d.get("assets",[]) if a["name"]==sys.argv[1]), ""))' "$n")
     [ -z "$AID" ] || curl -sf -X DELETE "${API_HDR[@]}" \
@@ -149,7 +149,7 @@ while IFS=$'\t' read -r n p s; do
   curl -sf -X POST "${UPLOAD_URL}?name=$n" "${API_HDR[@]}" \
     -H "Content-Type: application/zip" --data-binary @"$p" >/dev/null || die "上传 $n 失败"
   echo "  ✓ $n 完成"
-done < "$TMP_DIR/assets.tsv"
+done 3< "$TMP_DIR/assets.tsv"
 
 echo ""
 echo "============================================"
