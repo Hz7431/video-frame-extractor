@@ -1,43 +1,60 @@
 #!/usr/bin/env bash
 # ================================================================
-# CuvetteStudio v1.3.3 GitHub 发布脚本
+# CuvetteStudio GitHub 发布脚本（可重复运行，适配 AI 高频改代码）
 #
-# 用法（Git Bash 中运行，从项目根目录）:
-#   bash publish_release.sh
-# 脚本会提示输入 GitHub Personal Access Token（输入时不回显）。
-# 也可预先设置环境变量：GITHUB_TOKEN=xxx bash publish_release.sh
+# 用法（项目根目录，Git Bash）:
+#   bash publish_release.sh                 # 版本号自动从 CHANGELOG 顶部读取
+#   bash publish_release.sh v1.3.4           # 显式指定版本
+#   GITHUB_TOKEN=xxx bash publish_release.sh v1.3.4
 #
-# 自动完成：创建仓库 -> SSH 推送源码 -> 创建 Release -> 上传两个 exe zip
-# Token 权限要求：classic token 勾选 repo；fine-grained 需 Contents: write
+# Token 权限: classic token 勾 repo；fine-grained 需 Contents: write
+# 源码推送走 SSH（已配置），API 操作用 GITHUB_TOKEN
 # ================================================================
 set -euo pipefail
 
 REPO_OWNER="Hz7431"
 REPO_NAME="video-frame-extractor"
 REPO_DESC="CuvetteStudio - 比色皿视频帧提取与浓度分析桌面/网页工具"
-TAG="v1.3.3"
-RELEASE_TITLE="CuvetteStudio v1.3.3 - Windows 桌面版"
-DIST_DIR="$(cd "$(dirname "$0")" && pwd)/desktop/dist"
-CPU_ZIP="$DIST_DIR/CuvetteStudio-CPU-win-x64.zip"
-GPU_ZIP="$DIST_DIR/CuvetteStudio-GPU-DirectML-win-x64.zip"
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT"
 
+# ---- 版本：参数优先，否则读 CHANGELOG 第一个 ## vX.Y.Z ----
+TAG="${1:-$(grep -m1 -oE '^## v[0-9]+\.[0-9]+\.[0-9]+' desktop/CHANGELOG.md | awk '{print $2}')}"
+[ -n "$TAG" ] || { echo "✗ 无法从 CHANGELOG 读取版本号，请显式传入：bash publish_release.sh v1.3.4" >&2; exit 1; }
+RELEASE_TITLE="CuvetteStudio $TAG - Windows 桌面版"
+
+# ---- Token ----
 if [ -z "${GITHUB_TOKEN:-}" ]; then
-  read -r -s -p "请输入 GitHub Personal Access Token: " GITHUB_TOKEN
+  read -r -s -p "请输入 GitHub Personal Access Token（classic，勾选 repo）: " GITHUB_TOKEN
   echo
 fi
 export GITHUB_TOKEN
 API_HDR=(-H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json")
-
 die() { echo "✗ $*" >&2; exit 1; }
 
-echo "==> 1/5 验证 token"
-USER_JSON=$(curl -sf "${API_HDR[@]}" https://api.github.com/user) || die "token 无效（Bad credentials）"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+echo "==> 1/6 验证 token"
+if ! USER_JSON=$(curl -sf "${API_HDR[@]}" https://api.github.com/user); then
+  die "token 无效（Bad credentials）。请到 https://github.com/settings/tokens 生成 classic token 并勾选 repo"
+fi
 LOGIN=$(printf '%s' "$USER_JSON" | grep -o '"login": *"[^"]*"' | head -1 | cut -d'"' -f4)
 echo "已登录: $LOGIN"
 
-echo "==> 2/5 创建仓库（已存在则跳过）"
+echo "==> 2/6 确认发布包（从 release-manifest.json 读取）"
+python - <<PY > "$TMP_DIR/assets.tsv"
+import json, os
+m = json.load(open("desktop/dist/release-manifest.json", encoding="utf-8"))
+for x in m:
+    p = x["Zip"]
+    assert os.path.isfile(p), f"缺少发布包: {p}"
+    print(os.path.basename(p), p, x["ZipSHA256"], sep="\t")
+PY
+[ -s "$TMP_DIR/assets.tsv" ] || die "manifest 中没有发布包"
+cat "$TMP_DIR/assets.tsv" | while IFS=$'\t' read -r n _ s; do echo "  $n  sha256=${s,,}"; done
+
+echo "==> 3/6 创建仓库（已存在则跳过）"
 if curl -sf "${API_HDR[@]}" "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME" >/dev/null; then
   echo "仓库已存在"
 else
@@ -47,57 +64,89 @@ else
   echo "仓库已创建"
 fi
 
-echo "==> 3/5 推送源码（SSH）"
+echo "==> 4/6 推送源码与 tag（SSH）"
 git remote remove origin 2>/dev/null || true
 git remote add origin "git@github.com:$REPO_OWNER/$REPO_NAME.git"
-git push -u origin HEAD:main || die "推送失败（确认 SSH key 已加到 GitHub）"
-echo "源码已推送到 main"
+git push -u origin HEAD:main || die "推送 main 失败（确认 SSH key 已加到 GitHub）"
+if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+  echo "本地 tag $TAG 已存在"
+else
+  git tag -a "$TAG" -m "$RELEASE_TITLE"
+  echo "已创建 tag $TAG"
+fi
+git push origin "$TAG" 2>/dev/null || echo "远端 tag 已存在，跳过"
+echo "源码与 tag 已推送"
 
-echo "==> 4/5 创建 Release"
-cat > "$TMP_DIR/release_body.md" <<'EOF'
-## CuvetteStudio v1.3.3
+# ---- Release body：从 CHANGELOG 抽取该版本段落 ----
+echo "==> 5/6 创建/更新 Release"
+python - "$TAG" > "$TMP_DIR/release_body.md" <<'PY'
+import re, sys
+tag = sys.argv[1]
+lines = open("desktop/CHANGELOG.md", encoding="utf-8").read().splitlines()
+out, on = [], False
+for ln in lines:
+    if re.match(r"^## v\d+\.\d+\.\d+", ln):
+        if on: break
+        on = ln.split()[1] == tag
+        continue
+    if on: out.append(ln)
+if not out:
+    out = [f"## {tag}", "", "详见 desktop/CHANGELOG.md"]
+print("\n".join(out).strip())
+PY
+cat "$TMP_DIR/release_body.md" >> "$TMP_DIR/release_full.md"
+cat >> "$TMP_DIR/release_full.md" <<'EOF'
 
-Windows 10/11 x64 桌面版，免安装、免管理员、离线运行。
 
 ### 下载
-- **CPU 版**（推荐大多数用户）：`CuvetteStudio-CPU-win-x64.zip`
-- **GPU 版**（DirectML，需兼容显卡）：`CuvetteStudio-GPU-DirectML-win-x64.zip`
-
-### 本次更新
-- 一张图并排多支比色皿：合并框自动切分（11 支图 4 框 → 11 框）
-- 梯度图液面高度对齐、皿体归一化
-- 网页端识别逻辑同步，538 项测试通过
+- CPU 版：`CuvetteStudio-CPU-win-x64.zip`（推荐）
+- GPU 版：`CuvetteStudio-GPU-DirectML-win-x64.zip`（DirectML）
 
 ### SHA256 校验
 | 文件 | SHA256 |
 | --- | --- |
-| CPU zip | `1dbd2cd057f835e50e0eb96ee8ee74d30a98cd6aea33c0291a03bccddbd4dff8` |
-| GPU zip | `f34581205c9552182bbb46f78870c941287b1e37a1e4f37fa7064745b875a105` |
 EOF
-BODY_B64=$(base64 -w0 < "$TMP_DIR/release_body.md")
-cat > "$TMP_DIR/release.json" <<EOF
-{"tag_name":"$TAG","name":"$RELEASE_TITLE","body":"$(printf '%s' "$BODY_B64" | base64 -d | sed ':a;N;$!ba;s/\n/\\n/g; s/"/\\"/g')","draft":false,"prerelease":false}
-EOF
-RELEASE_JSON=$(curl -sf -X POST "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases" \
-  "${API_HDR[@]}" --data-binary @"$TMP_DIR/release.json" 2>/dev/null) \
-  || RELEASE_JSON=$(curl -sf "${API_HDR[@]}" \
-      "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/tags/$TAG") \
-  || die "创建 Release 失败"
-UPLOAD_URL=$(printf '%s' "$RELEASE_JSON" | grep -o '"upload_url": *"[^"]*"' | head -1 | cut -d'"' -f4 | sed 's/{?name,label}//')
-echo "Release 已创建"
+while IFS=$'\t' read -r n _ s; do printf '| %s | `%s` |\n' "$n" "${s,,}" >> "$TMP_DIR/release_full.md"; done < "$TMP_DIR/assets.tsv"
 
-echo "==> 5/5 上传 exe zip 附件（共约 517MB，取决于网速）"
-for zip in "$CPU_ZIP" "$GPU_ZIP"; do
-  name=$(basename "$zip")
-  echo "上传 $name ..."
-  curl -sf -X POST "${UPLOAD_URL}?name=$name" "${API_HDR[@]}" \
-    -H "Content-Type: application/zip" --data-binary @"$zip" >/dev/null \
-    || die "上传 $name 失败"
-  echo "✓ $name 完成"
-done
+python - "$TAG" "$RELEASE_TITLE" "$TMP_DIR/release_full.md" "$TMP_DIR/release.json" <<'PY'
+import json, sys
+tag, title, body_path, out = sys.argv[1:]
+body = open(body_path, encoding="utf-8").read()
+json.dump({"tag_name": tag, "name": title, "body": body, "draft": False, "prerelease": False},
+          open(out, "w", encoding="utf-8"), ensure_ascii=False)
+PY
+
+if RELEASE_JSON=$(curl -sf "${API_HDR[@]}" \
+    "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/tags/$TAG"); then
+  REL_ID=$(printf '%s' "$RELEASE_JSON" | grep -o '"id": *[0-9]*' | head -1 | grep -o '[0-9]*')
+  curl -sf -X PATCH "${API_HDR[@]}" \
+    "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/$REL_ID" \
+    --data-binary @"$TMP_DIR/release.json" >/dev/null || die "更新 Release 失败"
+  echo "Release $TAG 已更新"
+else
+  RELEASE_JSON=$(curl -sf -X POST "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases" \
+    "${API_HDR[@]}" --data-binary @"$TMP_DIR/release.json") || die "创建 Release 失败"
+  echo "Release $TAG 已创建"
+fi
+UPLOAD_URL=$(printf '%s' "$RELEASE_JSON" | grep -o '"upload_url": *"[^"]*"' | head -1 | cut -d'"' -f4 | sed 's/{?name,label}//')
+
+echo "==> 6/6 上传 exe zip（同名 asset 先删后传，保证可重复）"
+EXISTING=$(curl -sf "${API_HDR[@]}" \
+  "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/tags/$TAG" || true)
+while IFS=$'\t' read -r n p s; do
+  if printf '%s' "$EXISTING" | grep -q "\"name\": *\"$n\""; then
+    AID=$(printf '%s' "$EXISTING" | python -c 'import json,sys; d=json.load(sys.stdin); print(next((a["id"] for a in d.get("assets",[]) if a["name"]==sys.argv[1]), ""))' "$n")
+    [ -z "$AID" ] || curl -sf -X DELETE "${API_HDR[@]}" \
+      "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/assets/$AID" >/dev/null || true
+  fi
+  echo "上传 $n（$(du -h "$p" | cut -f1)）..."
+  curl -sf -X POST "${UPLOAD_URL}?name=$n" "${API_HDR[@]}" \
+    -H "Content-Type: application/zip" --data-binary @"$p" >/dev/null || die "上传 $n 失败"
+  echo "  ✓ $n"
+done < "$TMP_DIR/assets.tsv"
 
 echo ""
 echo "============================================"
-echo "发布完成！下载地址："
+echo "发布完成：$TAG"
 echo "https://github.com/$REPO_OWNER/$REPO_NAME/releases/tag/$TAG"
 echo "============================================"
